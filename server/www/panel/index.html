@@ -84,6 +84,18 @@
   tr:last-child td { border-bottom: 0; }
   input[type=checkbox] { accent-color: #8B5CF6; }
   input[type=date] { color-scheme: dark; }
+  /* Пакеты каналов */
+  .ch, .cat { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .cat { padding: 11px 0; } .cat b { font-size: 15px; }
+  .ch { padding-left: 14px; } .ch .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ch input, .cat input { width: 20px; height: 20px; flex: none; margin: 0; }
+  .grow { flex: 1; min-width: 0; cursor: pointer; }
+  button.mini { padding: 4px 9px; border-radius: 9px; font-size: 14px; flex: none; }
+  .stats4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  .stats4 div { background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 12px; padding: 7px 8px; } .stats4 b { font-size: 18px; display: block; }
+  @media (max-width: 420px) { .stats4 { grid-template-columns: repeat(2, 1fr); } }
+  .edbar { position: sticky; bottom: -40px; margin: 0 -16px -40px; padding: 12px 16px 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    background: rgba(6,32,58,.92); border-top: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 </style>
 </head>
 <body>
@@ -101,6 +113,7 @@
 <div id="app" class="hide">
   <nav>
     <button data-tab="devices" class="on">Клиенты</button>
+    <button data-tab="packs">Пакеты</button>
     <button data-tab="money">Оплаты</button>
     <button data-tab="settings">Настройки</button>
   </nav>
@@ -110,6 +123,21 @@
       <div class="stats"><div class="card c1"><div class="small">Всего</div><div class="stat" id="stAll">0</div></div><div class="card c2"><div class="small">В сети</div><div class="stat" id="stOn">0</div></div><div class="card c3"><div class="small">Скоро конец</div><div class="stat" id="stSoon">0</div></div></div>
       <div class="chips" id="filters"></div>
       <div id="list"></div>
+    </section>
+
+    <section id="tab-packs" class="hide">
+      <div id="packList"></div>
+      <div class="card" style="border-color:rgba(34,211,238,.55)">
+        <b>Новый пакет каналов</b>
+        <div class="small" style="margin-top:4px">Админ скачает плейлист провайдера, уберёт дубли и копии «+2/+4», разложит каналы по категориям и сразу отметит самые популярные. Потом можно поправить галочки.</div>
+        <label>Название</label><input id="pkName" placeholder="Например: Базовый 300">
+        <label>Ссылка на плейлист (любого вашего клиента у этого провайдера)</label><input id="pkSrc" placeholder="http://…/playlist.m3u8" inputmode="url" autocapitalize="none">
+        <label>Сколько каналов отобрать сразу</label><div class="chips" id="pkN"></div>
+        <div class="chips" id="pkOpt"></div>
+        <button class="primary" id="pkGo">Загрузить и разобрать</button>
+        <div class="small" id="pkMsg" style="margin-top:8px"></div>
+      </div>
+      <div class="small" style="margin:4px 2px">В пакете хранятся только названия каналов и категории. У каждого клиента остаётся своя ссылка: приставка покажет из его плейлиста только каналы пакета.</div>
     </section>
 
     <section id="tab-money" class="hide">
@@ -261,7 +289,11 @@ $('list').onclick = (e) => { const el = e.target.closest('[data-id]'); if (el) o
 const sigOf = (id) => JSON.stringify(devices[id] ? [devices[id].ctl, devices[id].note, devices[id].phone, boxes.filter((b) => b.user_id === id).map((b) => b.id)] : null);
 function openDevice(id) { openId = id; openSig = sigOf(id); renderDevice(); $('sheet').classList.add('open'); }
 $('sheet').onclick = (e) => { if (e.target === $('sheet')) closeSheet(); };
-function closeSheet() { $('sheet').classList.remove('open'); openId = null; }
+function closeSheet(force) {
+  if (ed && ed.dirty && force !== true && !confirm('Выйти без сохранения пакета?')) return;
+  ed = null;
+  $('sheet').classList.remove('open'); openId = null;
+}
 
 function renderDevice() {
   const d = devices[openId];
@@ -300,6 +332,7 @@ function renderDevice() {
         <div><label>Логин</label><input id="d-user" value="${esc(pl.user)}"></div>
         <div><label>Пароль</label><input id="d-pass" value="${esc(pl.pass)}"></div>
       </div>
+      <label>Пакет каналов</label><select id="d-pkg"><option value="0">Все каналы плейлиста</option>${packs.map((k) => `<option value="${k.id}" ${pl.pkg === k.id ? 'selected' : ''}>${esc(k.name)} (${k.count})</option>`).join('')}</select>
       <label>Телепрограмма EPG (необязательно)</label><input id="d-epg" value="${esc(pl.epg)}" inputmode="url">
       <div class="row" style="margin-top:10px"><button class="primary" onclick="savePlaylist()">Отправить на ТВ</button>${ctl.playlist ? '<button class="danger" onclick="removePlaylist()">Убрать плейлист</button>' : ''}</div>
     </div>
@@ -335,7 +368,7 @@ function renderDevice() {
   $('d-type').onchange = sw; sw();
 }
 
-const fail = (e) => toast('Ошибка: ' + (e && e.message || e));
+const fail = (e) => { const m = e && e.message || String(e); toast(m === 'unknown' ? 'Сервер нужно обновить: вставьте новый Code.gs в Google Apps Script' : 'Ошибка: ' + m); };
 async function change(set, msg) {
   try { await api('save', { id: openId, set }); toast(msg); await refresh(true); } catch (e) { fail(e); }
 }
@@ -367,7 +400,7 @@ window.createUser = async () => {
 };
 window.savePlaylist = () => {
   const type = $('d-type').value;
-  const pl = { type, name: $('d-plname').value.trim(), epg: $('d-epg').value.trim() };
+  const pl = { type, name: $('d-plname').value.trim(), epg: $('d-epg').value.trim(), pkg: +$('d-pkg').value || 0 };
   if (type === 'xtream') { pl.server = $('d-server').value.trim(); pl.user = $('d-user').value.trim(); pl.pass = $('d-pass').value.trim(); if (!pl.server || !pl.user) return toast('Укажите сервер и логин'); }
   else { pl.url = $('d-url').value.trim(); if (!pl.url) return toast('Вставьте ссылку на плейлист'); }
   const set = { playlist: pl };
@@ -394,6 +427,399 @@ window.removeDevice = async () => {
   if (!confirm('Удалить клиента ' + d.login + '? Плейлист и срок оплаты будут стёрты.')) return;
   try { await api('delete', { id: openId }); toast('Удалено'); closeSheet(); await refresh(); } catch (e) { fail(e); }
 };
+
+// ---- пакеты каналов ----
+// Из большого плейлиста провайдера диспетчер собирает пакет: лучшие 200–400 каналов по понятным категориям.
+// Плейлист скачивается прямо здесь, в приложении «ARGEDA Админ» (на сервер он не отправляется).
+// В пакете хранятся только названия каналов; приставка клиента показывает из своего плейлиста только их.
+let packs = [], ed = null;
+const PACK_MAX = 45000;
+const normName = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+const keyName = (s) => normName(s).replace(/[^\p{L}\p{N}+]+/gu, ' ').trim();
+
+const CATS = [
+  ['Эфирные', 300, /эфир|федерал|основн|общеросс|обязат|мультиплекс|россия\s*-?\s*1\b/],
+  ['Новости', 120, /новост|news|информ/],
+  ['Кино и сериалы', 100, /кино|фильм|сериал|movie|cinema|film/],
+  ['Детские', 100, /дет|мульт|kids|child|cartoon|junior|малыш/],
+  ['Спорт', 100, /спорт|sport|футбол|football|хокке|матч!/],
+  ['Познавательные', 90, /познав|науч|докум|discovery|природ|history|истор|travel|путеш|nat ?geo|animal|охот|рыбал|кухн|еда|food|хобби|дом и сад|авто/],
+  ['Музыка', 70, /муз|music|mtv|шансон|hits|хит/],
+  ['Развлекательные', 80, /развлек|entertain|юмор|комеди|шоу|fashion|мода|lifestyle|женск|мужск/],
+  ['Региональные', 5, /регион|област|город|местн|край|республ|татар|башк|якут|чечн|дагест|крым|сибир|урал|кавказ|москва|петербург|спб/],
+  ['Зарубежные', 0, /украин|ukrain|армян|армени|armen|груз|georg|казах|kazakh|беларус|belarus|узбек|азерб|azerb|turk|турец|англ|usa|\buk\b|deutsch|germ|герман|франц|france|итал|ital|испан|spain|израил|israel|молдов|moldov|латв|литв|эстон|таджик|кыргыз|киргиз|туркм|польш|polsk|world|international|зарубеж|иностр|европ|europe|asia|азия|india|арабск|arab|china|кита/],
+  ['Радио', -100, /радио|radio/],
+  ['Для взрослых', -200, /взросл|эрот|порно|xxx|porn|adult|18\s*\+|\+18/],
+];
+const OTHER = 'Другие';
+const CAT_W = Object.fromEntries(CATS.map((c) => [c[0], c[1]]).concat([[OTHER, 30]]));
+const CAT_ORDER = CATS.map((c) => c[0]).slice(0, 9).concat([OTHER], CATS.map((c) => c[0]).slice(9));
+
+// Самые смотрибельные каналы, по убыванию: попадают в пакет первыми. Через «|» — другие написания.
+const TOP = {
+  'Эфирные': 'Первый канал|Первый|Россия 1|Россия|Матч ТВ|Матч!|НТВ|Пятый канал|5 канал|Россия К|Россия Культура|Культура|Россия 24|Карусель|ОТР|ТВ Центр|ТВЦ|РЕН ТВ|Спас|СТС|Домашний|ТВ 3|Пятница|Пятница!|Звезда|Мир|ТНТ|Муз ТВ',
+  'Новости': 'Россия 24|РБК|Известия|Мир 24|RT|RTД|360|360°|Euronews|Первый канал Евразия|Звезда Плюс|Соловьёв Live|Царьград|Дума ТВ|CNN|BBC World News',
+  'Кино и сериалы': 'Дом кино|Дом кино Премиум|Кинопоказ|Кинохит|Киносемья|Кинопремьера|Кинокомедия|Киносерия|Киносвидание|Мужское кино|Индийское кино|Родное кино|Наше новое кино|Русский иллюзион|Иллюзион+|Еврокино|Мосфильм. Золотая коллекция|Мосфильм Золотая коллекция|Победа|Любимое кино|НТВ Сериал|НТВ Хит|Мир сериала|Русский роман|Русский детектив|Русский бестселлер|Кино ТВ|ТВ1000|ТВ1000 Русское кино|ТВ1000 Action|ViP Premiere|ViP Megahit|ViP Comedy|ViP Serial|Amedia Premium|Amedia Hit|Amedia 1|Amedia 2|A1|A2|Fox|Fox Life|Paramount Channel|Paramount Comedy|Sony Channel|Sony Turbo|Sony Sci-Fi|Hollywood|Феникс плюс Кино|Кино ТВ|Shot TV|Bollywood|Filmbox|Filmbox Arthouse|Киномикс|Комедия|Кинеко|Дорама|KinoJam 1|KinoJam 2|Сериал|Наше любимое|Ретро|Ностальгия',
+  'Детские': 'Мульт|Мультимузыка|О!|Детский мир|Рыжий|Тлум HD|Gulli Girl|Nickelodeon|Nick Jr|Cartoon Network|Boomerang|Disney|Канал Disney|Jim Jam|Ani|Уникум|Малыш ТВ|СТС Kids|Мультиландия|В гостях у сказки|Смайлик ТВ|Да Винчи|Da Vinci|Карусель|Капитан Фантастика|Baby TV|Cartoonito|Мультик|Детский',
+  'Спорт': 'Матч! Арена|Матч Арена|Матч! Игра|Матч Игра|Матч! Футбол 1|Матч Футбол 1|Матч! Футбол 2|Матч Футбол 2|Матч! Футбол 3|Матч Футбол 3|Матч! Боец|Матч Боец|Матч! Страна|Матч Страна|Матч Премьер|Матч! Премьер|Матч! Планета|Eurosport 1|Eurosport 2|Евроспорт|Старт|Старт Триумф|КХЛ|KHL|KHL Prime|Футбол|Бокс ТВ|Box TV|Setanta Sports|Viasat Sport|Авто Плюс|Моторспорт ТВ|M 1 Global|Россия Спорт|Russian Extreme|Русский Экстрим|Fight Box|Extreme Sports|Конный мир|Теннис',
+  'Познавательные': 'Discovery Channel|Discovery|Animal Planet|National Geographic|Nat Geo Wild|History|History 2|Viasat History|Viasat Nature|Viasat Explore|Моя планета|Наука|Время|Загородный|Загородная жизнь|Охотник и рыболов|Живая природа|Кухня ТВ|Еда|Еда Премиум|Т24|365 дней ТВ|Travel Channel|Поехали!|Психология21|Доктор|Домашние животные|Усадьба|Первый космический|Investigation Discovery|TLC|Дикая охота|Дикая рыбалка|Зоопарк|Кто есть кто|История|Галилео|Тайна|Морской|Оружие|Авто 24|Беларусь 24|Здоровое ТВ|Сад и огород|Телекафе|Вопросы и ответы|Совершенно секретно|Пёс и Ко|Russian Travel Guide',
+  'Музыка': 'Муз ТВ|ТНТ Music|Ля-минор|Ля минор|Russian Music Box|Music Box|Bridge TV|Bridge|Bridge Русский Хит|Bridge Hits|Bridge Classic|RU.TV|Ru TV|Europa Plus TV|Шансон ТВ|Жара|Музыка Первого|MTV|MTV Hits|Vh1|Mezzo|Course TV|Страна FM|Retro Music|Russian Karaoke|Ностальгия',
+  'Развлекательные': 'СТС Love|ТНТ4|Суббота!|Суббота|Ю|Че|Супер|2x2|Fashion TV|Мужской|Телекафе|Шокирующее|Сарафан|Юмор ТВ|Comedy TV|Твой|Ретро|Ностальгия|Канал Disney|Е|Первый HD|Жар Птица|Дорама|Перец|Ю ТВ|Hollywood',
+};
+const TOP_IDX = {};
+let topN = 0;
+for (const [cat, list] of Object.entries(TOP)) {
+  list.split('|').forEach((n, i) => { const k = keyName(n); if (!TOP_IDX[k]) TOP_IDX[k] = { cat, rank: (cat === 'Эфирные' ? 0 : 40) + i, n: topN++ }; });
+}
+
+const Q_HI = new Set(['hd', 'fhd', 'full', '1080p', '720p', '1080', '720', 'hd+']);
+const Q_LO = new Set(['sd', 'lq', '576p', '480p', '4k', 'uhd', '8k', '2160p', 'hevc', 'h265', 'h.265']);
+const Q_ANY = new Set([...Q_HI, ...Q_LO, 'hq', 'h264', 'h.264', 'orig', 'original', 'резерв', 'backup', '50fps', 'fps']);
+
+/** Название без качества и сдвига времени: «Первый канал HD +4» → «первый канал», сдвиг +4, качество HD. */
+function analyze(name) {
+  const toks = normName(name).replace(/[()\[\]|]/g, ' ').split(' ').filter(Boolean);
+  let q = 2;
+  const rest = [];
+  for (const t of toks) {
+    if (Q_HI.has(t)) q = Math.max(q, 3);
+    else if (Q_LO.has(t)) q = Math.min(q, 1);
+    if (!Q_ANY.has(t)) rest.push(t);
+  }
+  let s = rest.join(' '), ts = false;
+  const m = s.match(/^(.+?)\s+[+\-−]\s?(\d{1,2})\s*(ч|час|h)?$/);
+  if (m && +m[2] > 0 && +m[2] <= 12) { s = m[1]; ts = true; }
+  const k = keyName(s) || keyName(name);
+  return { key: k, q, ts };
+}
+
+function parsePlaylist(text) {
+  const out = [];
+  let cur = null, sticky = '';
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line) continue;
+    if (line[0] === '#') {
+      const up = line.slice(0, 8).toUpperCase();
+      if (up.startsWith('#EXTINF')) {
+        const body = line.slice(line.indexOf(':') + 1);
+        let comma = -1, q = false;
+        for (let i = 0; i < body.length; i++) { const c = body[i]; if (c === '"') q = !q; else if (c === ',' && !q) { comma = i; break; } }
+        const head = comma >= 0 ? body.slice(0, comma) : body, a = {};
+        head.replace(/([A-Za-z0-9_-]+)=(?:"([^"]*)"|'([^']*)'|([^\s,"']+))/g, (_, k, v1, v2, v3) => { a[k.toLowerCase()] = (v1 ?? v2 ?? v3 ?? '').trim(); return ''; });
+        cur = { name: comma >= 0 ? body.slice(comma + 1).trim() : '', group: a['group-title'] || '', logo: a['tvg-logo'] || a.logo || '', arch: +(a['catchup-days'] || a['tvg-rec'] || a.timeshift || 0) || 0 };
+        if (!cur.name) cur.name = a['tvg-name'] || '';
+      } else if (up.startsWith('#EXTGRP:')) {
+        sticky = line.slice(8).trim();
+        if (cur && !cur.group) cur.group = sticky;
+      }
+      continue;
+    }
+    if (!cur || !/:\/\//.test(line)) { cur = null; continue; }
+    cur.url = line.split('|')[0].trim();
+    if (!cur.group) cur.group = sticky;
+    if (cur.name) out.push(cur);
+    cur = null;
+  }
+  return out;
+}
+
+function catOf(e, top) {
+  if (top) return top.cat;
+  const g = normName(e.group), n = normName(e.name);
+  for (const [c, , re] of CATS) if (re.test(g)) return c;
+  for (const [c, , re] of CATS) if (c !== 'Эфирные' && re.test(n)) return c;
+  return OTHER;
+}
+
+/** Первый проход: убрать дубли и «+2/+4», разложить по категориям, посчитать, кто важнее. */
+function buildChannels(entries) {
+  const by = new Map();
+  entries.forEach((e, i) => {
+    const a = analyze(e.name);
+    let ch = by.get(a.key);
+    if (!ch) { ch = { key: a.key, vars: [], i, top: TOP_IDX[a.key] || null, cat: '', groups: new Set() }; by.set(a.key, ch); }
+    ch.vars.push(Object.assign({}, e, a, { i }));
+    if (e.group) ch.groups.add(e.group);
+  });
+  const list = [];
+  for (const ch of by.values()) {
+    // Лучший вариант: без сдвига времени, HD, с архивом, раньше в плейлисте.
+    ch.vars.sort((x, y) => (x.ts - y.ts) || (y.q - x.q) || ((y.arch > 0) - (x.arch > 0)) || (x.i - y.i));
+    const live = ch.vars.filter((v) => !v.ts);
+    if (!live.length) continue; // канал есть только со сдвигом времени — не нужен
+    ch.vars = live;
+    let cat = OTHER;
+    if (ch.top) cat = ch.top.cat;
+    else for (const v of ch.vars) { const c = catOf(v, null); if (c !== OTHER) { cat = c; break; } }
+    ch.cat = cat;
+    ch.adult = cat === 'Для взрослых';
+    const b = ch.vars[0];
+    ch.pick = 0;
+    ch.score = (ch.top ? 2000 - ch.top.rank * 10 : 0) + (CAT_W[cat] ?? 30) + (b.q === 3 ? 15 : 0) + (b.arch > 0 ? 10 : 0) + (b.logo ? 3 : 0);
+    ch.on = false; ch.st = '';
+    list.push(ch);
+  }
+  return list;
+}
+
+function autoPick(list, n, opt) {
+  const skip = new Set();
+  if (opt.adult) skip.add('Для взрослых');
+  if (opt.radio) skip.add('Радио');
+  if (opt.foreign) skip.add('Зарубежные');
+  if (opt.region) skip.add('Региональные');
+  list.forEach((c) => { c.on = false; });
+  list.filter((c) => !skip.has(c.cat)).sort((a, b) => b.score - a.score).slice(0, n).forEach((c) => { c.on = true; });
+}
+
+const chName = (c) => c.vars[c.pick].name;
+const chOrder = (a, b) => ((a.top ? a.top.rank : 999) - (b.top ? b.top.rank : 999)) || (a.i - b.i);
+
+// ---- список пакетов ----
+const packOpts = { n: 300, adult: true, radio: true, foreign: true, region: true };
+function renderPacks() {
+  const el = $('packList'); if (!el) return;
+  el.innerHTML = packs.length ? packs.map((p) => `<div class="card dev" data-pack="${p.id}">
+      <span class="ava">${p.count}</span>
+      <div class="main"><div class="name">${esc(p.name)}</div><div class="small">${p.count} каналов · ${p.cats} категорий · ${p.users ? 'у ' + p.users + ' клиентов' : 'пока ни у кого'} · ${fmtShort(p.updated)}</div></div>
+      <span class="badge ok">готов</span></div>`).join('') : '<div class="small" style="padding:4px 2px">Пакетов пока нет. Создайте первый: вставьте ссылку на плейлист провайдера.</div>';
+  $('pkN').innerHTML = [200, 300, 400].map((n) => `<button data-n="${n}" class="${packOpts.n === n ? 'on' : ''}">${n}</button>`).join('')
+    + `<button data-n="own" class="${[200, 300, 400].includes(packOpts.n) ? '' : 'on'}">${[200, 300, 400].includes(packOpts.n) ? 'своё число' : packOpts.n}</button>`;
+  $('pkOpt').innerHTML = [['adult', 'Без 18+'], ['radio', 'Без радио'], ['foreign', 'Без зарубежных'], ['region', 'Без региональных']]
+    .map(([k, t]) => `<button data-o="${k}" class="${packOpts[k] ? 'on' : ''}">${packOpts[k] ? '✓ ' : ''}${t}</button>`).join('');
+}
+$('packList').onclick = (e) => { const el = e.target.closest('[data-pack]'); if (el) openPack(+el.dataset.pack); };
+$('pkN').onclick = (e) => {
+  const n = e.target.dataset.n; if (!n) return;
+  if (n === 'own') { const v = parseInt(prompt('Сколько каналов отобрать?', String(packOpts.n)), 10); if (v > 0) packOpts.n = Math.min(v, 1500); }
+  else packOpts.n = +n;
+  renderPacks();
+};
+$('pkOpt').onclick = (e) => { const o = e.target.dataset.o; if (o) { packOpts[o] = !packOpts[o]; renderPacks(); } };
+
+async function downloadPlaylist(url) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) throw new Error('провайдер ответил ошибкой ' + r.status);
+    const text = await r.text();
+    if (!/#EXTINF/i.test(text)) throw new Error('по ссылке нет плейлиста M3U');
+    return text;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('провайдер долго не отвечает');
+    if (e instanceof TypeError) throw new Error('не удалось скачать плейлист. Проверьте ссылку и интернет');
+    throw e;
+  } finally { clearTimeout(t); }
+}
+
+$('pkGo').onclick = async () => {
+  const name = $('pkName').value.trim(), src = $('pkSrc').value.trim();
+  if (!name) return toast('Введите название пакета');
+  if (!/^https?:\/\//i.test(src)) return toast('Вставьте ссылку на плейлист (http://…)');
+  const btn = $('pkGo'); btn.disabled = true; $('pkMsg').textContent = 'Скачиваю плейлист…';
+  try {
+    const entries = parsePlaylist(await downloadPlaylist(src));
+    $('pkMsg').textContent = 'Разбираю ' + entries.length + ' каналов…';
+    const list = buildChannels(entries);
+    autoPick(list, packOpts.n, packOpts);
+    $('pkMsg').textContent = '';
+    startEditor({ id: 0, name, src, list, total: entries.length, cats: null });
+  } catch (e) { $('pkMsg').textContent = 'Ошибка: ' + e.message; }
+  finally { btn.disabled = false; }
+};
+
+async function openPack(id) {
+  toast('Открываю пакет…');
+  try {
+    const p = (await api('pack_get', { id })).pack;
+    let list = [], total = 0, lost = 0, offline = false;
+    if (p.src) {
+      try { const entries = parsePlaylist(await downloadPlaylist(p.src)); total = entries.length; list = buildChannels(entries); }
+      catch (e) { offline = true; toast('Плейлист не скачался: ' + e.message + '. Показываю только каналы пакета'); }
+    }
+    const byName = new Map(), byKey = new Map();
+    list.forEach((c) => { c.vars.forEach((v, i) => byName.set(normName(v.name), [c, i])); byKey.set(c.key, c); });
+    p.cats.forEach((cat) => cat.ch.forEach((n, j) => {
+      let hit = byName.get(normName(n)), c = hit && hit[0];
+      if (hit) c.pick = hit[1];
+      else if (offline || !p.src) {
+        c = { key: keyName(n), vars: [{ name: n, url: '', q: 2 }], pick: 0, i: 1e6 + j, top: null, score: 0, st: '' };
+        list.push(c);
+      } else { c = byKey.get(analyze(n).key); if (!c) { lost++; return; } }
+      c.on = true; c.cat = cat.n;
+    }));
+    list.forEach((c) => { if (!c.on && !c.cat) c.cat = OTHER; });
+    startEditor({ id: p.id, name: p.name, src: p.src || '', list, total, cats: p.cats.map((c) => c.n) });
+    if (lost) toast('Каналов из пакета больше нет в плейлисте: ' + lost);
+  } catch (e) { fail(e); }
+}
+
+// ---- редактор пакета (в нижней шторке, «Назад» закрывает её) ----
+function startEditor(o) {
+  const cats = o.cats ? o.cats.slice() : [];
+  for (const c of CAT_ORDER) if (!cats.includes(c)) cats.push(c);
+  for (const ch of o.list) if (!cats.includes(ch.cat)) cats.push(ch.cat);
+  ed = Object.assign(o, { cats, open: new Set(), q: '', f: 'all', dirty: !o.id, checking: false });
+  openId = null;
+  $('sheet').classList.add('open');
+  renderEditor();
+}
+
+const edCount = () => ed.list.filter((c) => c.on).length;
+function edRow(c, showCat) {
+  const st = c.st === 'ok' ? '<span class="badge ok">●</span>' : c.st === 'bad' ? '<span class="badge bad">не работает</span>' : c.st === 'wait' ? '<span class="small">…</span>' : '';
+  const v = c.vars[c.pick];
+  return `<div class="ch" data-k="${esc(c.key)}"><input type="checkbox" ${c.on ? 'checked' : ''} data-act="tog">
+    <div class="grow"><div class="nm">${esc(v.name)}</div>${showCat ? `<div class="small">${esc(c.cat)}</div>` : ''}${c.vars.length > 1 ? `<div class="small">вариантов: ${c.vars.length}</div>` : ''}</div>
+    ${st}<button class="mini" data-act="move" title="В другую категорию">⇄</button></div>`;
+}
+function renderEditor() {
+  if (!ed) return;
+  const n = edCount(), bad = ed.list.filter((c) => c.st === 'bad').length;
+  const vis = (c) => ed.f === 'on' ? c.on : ed.f === 'bad' ? c.st === 'bad' : true;
+  let body;
+  const q = keyName(ed.q);
+  if (q) {
+    const hits = ed.list.filter((c) => vis(c) && (c.key.includes(q) || keyName(chName(c)).includes(q))).sort(chOrder).slice(0, 200);
+    body = hits.length ? hits.map((c) => edRow(c, true)).join('') : '<div class="small" style="padding:10px 2px">Ничего не нашлось</div>';
+  } else {
+    body = ed.cats.map((cat, ci) => {
+      const all = ed.list.filter((c) => c.cat === cat), sel = all.filter((c) => c.on).length;
+      const shown = all.filter(vis);
+      if (!shown.length && !(ed.f === 'all' && ed.cats.length && all.length === 0 && false)) return '';
+      const open = ed.open.has(cat);
+      const box = sel === 0 ? '' : sel === all.length ? 'checked' : 'data-half="1"';
+      return `<div class="cat" data-cat="${ci}"><input type="checkbox" ${box} data-act="cat">
+        <div class="grow" data-act="open"><b>${esc(cat)}</b> <span class="small">${sel} из ${all.length}</span></div>
+        <button class="mini" data-act="up" title="Выше">↑</button><button class="mini" data-act="ren" title="Переименовать">✎</button><span data-act="open" class="small" style="padding:4px 6px">${open ? '▾' : '▸'}</span></div>
+        ${open ? shown.sort(chOrder).map((c) => edRow(c, false)).join('') : ''}`;
+    }).join('');
+  }
+  $('sheetBody').innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px"><input id="ed-name" value="${esc(ed.name)}" style="font-weight:700;font-size:18px"><span class="badge" style="flex:none">${n}${ed.total ? ' из ' + ed.list.length : ''}</span><button onclick="closeSheet()" style="flex:none">✕</button></div>
+    ${ed.total ? `<div class="stats4"><div><b>${ed.total}</b><span class="small">в плейлисте</span></div><div><b>${ed.total - ed.list.length}</b><span class="small">дублей и «+2/+4»</span></div><div><b>${ed.list.length}</b><span class="small">разных каналов</span></div><div><b style="color:var(--accent2)">${n}</b><span class="small">отобрано</span></div></div>` : ''}
+    <input id="ed-q" placeholder="Найти канал…" value="${esc(ed.q)}" inputmode="search" style="margin-top:10px">
+    <div class="chips" id="ed-f">${[['all', 'Все'], ['on', 'Отобранные · ' + n], ['bad', 'Не работают' + (bad ? ' · ' + bad : '')]].map(([k, t]) => `<button data-f="${k}" class="${ed.f === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="card" id="ed-list" style="padding:4px 12px">${body}</div>
+    <div class="small" style="margin:6px 2px 12px">⇄ — перенести канал в другую категорию, ✎ — переименовать категорию, ↑ — поднять выше. Порядок категорий и каналов будет таким же на приставке.</div>
+    ${ed.id ? '<button class="danger" id="ed-del" style="margin-bottom:70px">Удалить пакет</button>' : '<div style="height:60px"></div>'}
+    <div class="edbar"><span class="small grow" id="ed-stat">${ed.checking ? 'Проверяю…' : 'Отобрано ' + n}</span>
+      <button id="ed-check" ${ed.checking ? 'disabled' : ''}>Проверить ссылки</button><button class="primary" id="ed-save">Сохранить пакет</button></div>`;
+  $('ed-name').oninput = (e) => { ed.name = e.target.value; ed.dirty = true; };
+  $('ed-q').oninput = (e) => { ed.q = e.target.value; const pos = e.target.selectionStart; renderEditor(); const i = $('ed-q'); i.focus(); i.setSelectionRange(pos, pos); };
+  $('ed-f').onclick = (e) => { const f = e.target.dataset.f; if (f) { ed.f = f; if (f !== 'all') ed.cats.forEach((c) => ed.open.add(c)); renderEditor(); } };
+  $('ed-check').onclick = checkLinks;
+  $('ed-save').onclick = savePack;
+  if ($('ed-del')) $('ed-del').onclick = deletePack;
+  document.querySelectorAll('#ed-list input[data-half]').forEach((x) => { x.indeterminate = true; });
+}
+
+$('sheetBody').addEventListener('click', (e) => {
+  if (!ed || !$('ed-list') || !$('ed-list').contains(e.target)) return;
+  const act = e.target.dataset.act || (e.target.closest('[data-act]') || {}).dataset?.act;
+  if (!act) return;
+  const row = e.target.closest('[data-k]'), catEl = e.target.closest('[data-cat]');
+  if (row) {
+    const c = ed.list.find((x) => x.key === row.dataset.k); if (!c) return;
+    if (act === 'tog') { c.on = e.target.checked; ed.dirty = true; updateCounts(); return; }
+    if (act === 'move') {
+      const names = ed.cats.map((x, i) => (i + 1) + '. ' + x).join('\n');
+      const v = prompt('В какую категорию перенести «' + chName(c) + '»?\nНапишите номер или новое название:\n' + names, '');
+      if (!v) return;
+      const k = parseInt(v, 10), to = k >= 1 && k <= ed.cats.length && String(k) === v.trim() ? ed.cats[k - 1] : v.trim().slice(0, 60);
+      if (!ed.cats.includes(to)) ed.cats.push(to);
+      c.cat = to; c.on = true; ed.dirty = true; ed.open.add(to); renderEditor();
+    }
+    return;
+  }
+  if (catEl) {
+    const ci = +catEl.dataset.cat, cat = ed.cats[ci];
+    if (act === 'open') { ed.open.has(cat) ? ed.open.delete(cat) : ed.open.add(cat); renderEditor(); }
+    else if (act === 'cat') { const on = e.target.checked; ed.list.forEach((c) => { if (c.cat === cat) c.on = on; }); ed.dirty = true; renderEditor(); }
+    else if (act === 'up' && ci > 0) { [ed.cats[ci - 1], ed.cats[ci]] = [ed.cats[ci], ed.cats[ci - 1]]; ed.dirty = true; renderEditor(); }
+    else if (act === 'ren') {
+      const v = (prompt('Новое название категории:', cat) || '').trim().slice(0, 60);
+      if (!v || v === cat) return;
+      if (ed.cats.includes(v)) { ed.cats.splice(ci, 1); } else ed.cats[ci] = v;
+      ed.list.forEach((c) => { if (c.cat === cat) c.cat = v; });
+      if (ed.open.has(cat)) ed.open.add(v);
+      ed.dirty = true; renderEditor();
+    }
+  }
+});
+
+function updateCounts() {
+  const n = edCount();
+  if ($('ed-stat') && !ed.checking) $('ed-stat').textContent = 'Отобрано ' + n;
+  document.querySelectorAll('#ed-list .cat').forEach((el) => {
+    const cat = ed.cats[+el.dataset.cat], all = ed.list.filter((c) => c.cat === cat), sel = all.filter((c) => c.on).length;
+    const box = el.querySelector('input'); box.checked = sel > 0 && sel === all.length; box.indeterminate = sel > 0 && sel < all.length;
+    el.querySelector('.small').textContent = sel + ' из ' + all.length;
+  });
+}
+
+/** Ссылка работает, если поток начал отдавать данные за 8 секунд. */
+async function probe(url) {
+  if (!url) return false;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) return false;
+    if (!r.body) return true;
+    const rd = r.body.getReader(), x = await rd.read();
+    try { rd.cancel(); } catch (e) { /* ничего */ }
+    return !!(x.value && x.value.length);
+  } catch (e) { return false; } finally { clearTimeout(t); ctl.abort(); }
+}
+
+/** Проверить отобранные каналы. Если вариант не работает — пробуем другой вариант того же канала (например, SD). */
+async function checkLinks() {
+  if (!ed || ed.checking) return;
+  const todo = ed.list.filter((c) => c.on && c.vars[0].url);
+  if (!todo.length) return toast('Нечего проверять: нет отобранных каналов со ссылками');
+  ed.checking = true; todo.forEach((c) => { c.st = 'wait'; }); renderEditor();
+  let done = 0, i = 0;
+  const me = ed;
+  const work = async () => {
+    while (i < todo.length && ed === me) {
+      const c = todo[i++];
+      let ok = false;
+      const order = [c.pick].concat(c.vars.map((_, k) => k).filter((k) => k !== c.pick));
+      for (const k of order.slice(0, 3)) { if (await probe(c.vars[k].url)) { c.pick = k; ok = true; break; } }
+      c.st = ok ? 'ok' : 'bad'; done++;
+      if ($('ed-stat')) $('ed-stat').textContent = 'Проверено ' + done + ' из ' + todo.length;
+    }
+  };
+  await Promise.all([1, 2, 3, 4, 5, 6].map(work));
+  if (ed !== me) return;
+  ed.checking = false; ed.dirty = true;
+  const bad = todo.filter((c) => c.st === 'bad');
+  renderEditor();
+  if (bad.length && confirm('Не работают: ' + bad.length + ' из ' + todo.length + '.\nСнять с них галочки?')) { bad.forEach((c) => { c.on = false; }); ed.f = 'all'; renderEditor(); }
+  else toast(bad.length ? 'Неработающие отмечены красным' : 'Все ' + todo.length + ' каналов работают');
+}
+
+async function savePack() {
+  const name = (ed.name || '').trim();
+  if (!name) return toast('Введите название пакета');
+  const cats = ed.cats.map((n) => ({ n, ch: ed.list.filter((c) => c.on && c.cat === n).sort(chOrder).map(chName) })).filter((c) => c.ch.length);
+  if (!cats.length) return toast('Отметьте хотя бы один канал');
+  if (JSON.stringify(cats).length > PACK_MAX) return toast('Слишком много каналов для одного пакета. Уберите часть');
+  const btn = $('ed-save'); btn.disabled = true;
+  try {
+    const r = await api('pack_save', { id: ed.id || 0, name, src: ed.src, cats });
+    packs = r.packs; ed.id = r.pack.id; ed.dirty = false;
+    renderPacks();
+    toast('Пакет «' + name + '» сохранён. У клиентов обновится в течение минуты');
+    renderEditor();
+  } catch (e) { fail(e); btn.disabled = false; }
+}
+
+async function deletePack() {
+  if (!confirm('Удалить пакет «' + ed.name + '»?')) return;
+  try { const r = await api('pack_delete', { id: ed.id }); packs = r.packs; ed = null; closeSheet(true); renderPacks(); toast('Пакет удалён'); } catch (e) { fail(e); }
+}
 
 // ---- оплаты ----
 function renderMoney() {
@@ -430,7 +856,7 @@ if (window.ArgedaApp) {
 document.querySelector('nav').onclick = (e) => {
   const t = e.target.dataset.tab; if (!t) return;
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  for (const x of ['devices', 'money', 'settings']) $('tab-' + x).classList.toggle('hide', x !== t);
+  for (const x of ['devices', 'packs', 'money', 'settings']) $('tab-' + x).classList.toggle('hide', x !== t);
   if (t === 'settings') renderSettings();
 };
 
@@ -442,6 +868,8 @@ async function refresh(force) {
   for (const d of r.users) devices[d.id] = d;
   boxes = r.devices;
   payments = r.payments; settings = r.settings;
+  if (r.packs) packs = r.packs;
+  renderPacks();
   if (!settingsShown) { renderSettings(); settingsShown = true; }
   renderList(); renderMoney();
   // Приставка отмечается раз в минуту — карточку перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
