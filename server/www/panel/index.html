@@ -204,6 +204,8 @@
         <textarea id="s-waitText" rows="2" placeholder="Ожидайте подключения. Оператор подключит каналы в ближайшее время."></textarea>
         <label>Канал ARGEDA: ссылка на ролик (крутится по кругу у всех клиентов)</label>
         <input id="s-promo" inputmode="url" placeholder="Пусто — ролик ARGEDA. «-» — канал выключен">
+        <label>Реклама при переключении каналов: ссылка на короткий ролик (3–5 секунд)</label>
+        <input id="s-ad" inputmode="url" placeholder="Пусто — ролик «Подключите ARGEDA TV»">
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
       </div>
       <button class="primary" id="saveSettings">Сохранить настройки</button>
@@ -381,6 +383,8 @@ function renderDevice() {
       ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div></td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
     </div></details>
 
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:16px;margin:8px 0"><input type="checkbox" style="width:22px;height:22px" ${ctl.ads ? 'checked' : ''} onchange="setAds(this.checked)"> 📺 Реклама при переключении каналов (не чаще раза в 10 минут)</label>
+
     <details id="x-pay"><summary>💳 Оплата: дата, сумма, бесплатно</summary><div>
       <div>Оплачено до: <b>${fmtDate(ctl.paidUntil)}</b></div>
       <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:16px"><input type="checkbox" style="width:22px;height:22px" ${bill ? '' : 'checked'} onchange="setBill(!this.checked)"> Бесплатно, без срока оплаты</label>
@@ -530,6 +534,7 @@ window.savePlaylist = () => {
   change(set, 'Плейлист отправлен, на ТВ появится в течение минуты');
 };
 window.removePlaylist = () => confirm('Убрать плейлист с этой приставки?') && change({ playlist: null }, 'Плейлист убран');
+window.setAds = (on) => change({ ads: on }, on ? 'Реклама включена для этого клиента' : 'Реклама выключена');
 window.setBill = (on) => change({ bill: on }, on ? 'Оплата включена' : 'Оплата выключена');
 window.setStatus = (s) => change({ status: s, msg: $('d-msg').value.trim() }, { active: 'Готово, ТВ работает', pay: 'На ТВ показан экран оплаты', suspended: 'Приставка приостановлена' }[s]);
 window.extend = async (months) => {
@@ -954,7 +959,7 @@ function renderMoney() {
 }
 
 // ---- настройки ----
-const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'promo'];
+const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'promo', 'ad'];
 let settingsShown = false;
 function renderSettings() {
   for (const k of SKEYS) $('s-' + k).value = settings[k] ?? '';
