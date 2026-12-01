@@ -105,7 +105,7 @@ function body(): array {
 function str($v, int $max): string { return mb_substr(trim((string) ($v ?? '')), 0, $max); }
 
 /** Настройки диспетчера: телефон, QR, цены, тексты, напоминания. */
-const SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup'];
+const SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup', 'promo'];
 const NUM_SETTINGS = ['p1', 'p2', 'p3', 'p12', 'graceDays'];
 
 function settings(): array {

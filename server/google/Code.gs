@@ -11,7 +11,7 @@
 var ADMIN_SALT = '5d8fbcbcc46ed178';
 var ADMIN_HASH = 'd4c092cebf234d77a6280c1dc001441082004447787517159f125188de9e0957';
 
-var SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup'];
+var SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup', 'promo'];
 var NUM_SETTINGS = ['p1', 'p2', 'p3', 'p12', 'graceDays'];
 var PLANS = { 1: '1 месяц', 2: '2 месяца', 3: '3 месяца', 12: '1 год' };
 

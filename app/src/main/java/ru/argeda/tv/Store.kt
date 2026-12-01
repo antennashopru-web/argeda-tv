@@ -264,8 +264,8 @@ internal class Store private constructor(@JvmField val app: Context) {
         val t = readFile(cacheFile(s)) ?: return
         val r = M3u.parse(t)
         val pl = if (s.id == Account.SRC_ID) Pack.filter(app, r.list) else r.list
-        raw = pl
-        all = ordered(pl)
+        raw = withArgeda(pl)
+        all = ordered(raw)
         visibleCache = null
         headerEpg = r.epg
         headerTz = r.tz
@@ -279,8 +279,8 @@ internal class Store private constructor(@JvmField val app: Context) {
         val pl = if (s.id == Account.SRC_ID) Pack.filter(app, r.list) else r.list
         main.post {
             if (g != gen) return@post
-            raw = pl
-            all = ordered(pl)
+            raw = withArgeda(pl)
+            all = ordered(raw)
             visibleCache = null
             headerEpg = r.epg
             headerTz = r.tz
@@ -388,6 +388,37 @@ internal class Store private constructor(@JvmField val app: Context) {
 
     fun adultCount(): Int = all.count { it.adult }
 
+    // ---------- Свой канал ARGEDA ----------
+
+    /**
+     * Канал ARGEDA первым в списке: рекламный ролик по кругу. Ссылку на ролик диспетчер задаёт
+     * в «ARGEDA Админ» → Настройки (поле promo); пусто — ролик ARGEDA из репозитория через jsDelivr
+     * (GitHub у части провайдеров закрыт). «-» в поле — канал выключен.
+     */
+    private fun withArgeda(list: List<Channel>): List<Channel> {
+        val u = if (Account.enabled(app)) Account.settings().optString("promo").trim() else ""
+        if (u == "-") return list
+        val c = Channel()
+        c.name = "ARGEDA"
+        c.group = "ARGEDA"
+        c.loop = true
+        c.logo = ARGEDA_LOGO
+        c.url = u.ifEmpty { ARGEDA_VIDEO }
+        val r = ArrayList<Channel>(list.size + 1)
+        r.add(c)
+        for (x in list) if (!x.loop && x.key() != c.key()) r.add(x)
+        return r
+    }
+
+    /** Диспетчер поменял ролик в настройках — пересобрать канал ARGEDA, не скачивая плейлист заново. */
+    fun argedaChanged() {
+        if (loadedId == null) return
+        raw = withArgeda(raw)
+        all = ordered(raw)
+        visibleCache = null
+        notifyChanged()
+    }
+
     // ---------- Свой порядок каналов ----------
 
     /** Свои номера: ключ канала → место в списке (с 1). Остальные каналы идут за ними в порядке плейлиста. */
@@ -460,6 +491,7 @@ internal class Store private constructor(@JvmField val app: Context) {
     private var kidsKeys: Set<String>? = null
 
     private fun kidsOk(c: Channel): Boolean {
+        if (c.loop) return true
         if (c.adult) return false
         val allow = kidsAllowed()
         if (allow.contains(c.group)) return true
@@ -707,6 +739,10 @@ internal class Store private constructor(@JvmField val app: Context) {
     }
 
     companion object {
+        private const val MEDIA = "https://cdn.jsdelivr.net/gh/antennashopru-web/argeda-tv@main/media/"
+        const val ARGEDA_VIDEO = MEDIA + "argeda.mp4"
+        const val ARGEDA_LOGO = MEDIA + "argeda-logo.png"
+
         /**
          * Телепрограмма для плейлистов, где её нет: бесплатная iptvx.one, ~4300 каналов (РФ, СНГ, Европа),
          * облегчённая версия без описаний — 15 МБ вместо 70. Каналы сопоставляются по названию.

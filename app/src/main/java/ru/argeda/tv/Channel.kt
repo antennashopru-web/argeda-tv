@@ -22,6 +22,9 @@ internal class Channel {
     @JvmField var num = 0
     @JvmField var adult = false
 
+    /** Свой канал ARGEDA: один ролик по кругу, без телепрограммы и архива. */
+    @JvmField var loop = false
+
     /** Логотип подобран по названию (LogoDb), а не задан в плейлисте: телепрограмма может его заменить. */
     @JvmField var logoGuessed = false
 
