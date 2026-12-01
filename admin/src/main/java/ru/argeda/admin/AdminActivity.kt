@@ -46,6 +46,18 @@ class AdminActivity : Activity() {
         web.addJavascriptInterface(object {
             @android.webkit.JavascriptInterface fun version(): String = Updater.versionName(this@AdminActivity)
             @android.webkit.JavascriptInterface fun checkUpdate() { runOnUiThread { Updater.check(this@AdminActivity, true) } }
+            // «Отправить клиенту» логин и пароль: WhatsApp, Telegram, SMS…
+            @android.webkit.JavascriptInterface fun share(text: String) {
+                runOnUiThread {
+                    val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    startActivity(android.content.Intent.createChooser(i, "Отправить клиенту"))
+                }
+            }
+            // Кнопка «Вставить» у ссылки на плейлист.
+            @android.webkit.JavascriptInterface fun paste(): String {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                return cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@AdminActivity)?.toString() ?: ""
+            }
         }, "ArgedaApp")
         web.webChromeClient = WebChromeClient() // окна подтверждения и ввода (confirm, prompt)
         web.webViewClient = object : WebViewClient() {
