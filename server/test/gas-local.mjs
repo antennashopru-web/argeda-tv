@@ -11,8 +11,12 @@ const props = {}, sheets = {};
 const sheet = (name) => {
   const rows = [];
   return {
-    getLastRow: () => rows.length,
-    getRange: (r, c, n) => ({ getValues: () => rows.slice(0, n).map((x) => x.slice()), setValues: (v) => { rows.length = 0; v.forEach((x) => rows.push(x.slice())); } }),
+    getLastRow: () => { let n = rows.length; while (n && rows[n - 1].every((v) => v === '')) n--; return n; },
+    getRange: (r, c, n) => ({
+      getValues: () => rows.slice(r - 1, r - 1 + n).map((x) => x.slice()),
+      setValues: (v) => { v.forEach((x, i) => { rows[r - 1 + i] = x.slice(); }); },
+      clearContent: () => { for (let i = r - 1; i < r - 1 + n && i < rows.length; i++) rows[i] = ['', '']; },
+    }),
     clearContents: () => { rows.length = 0; },
   };
 };

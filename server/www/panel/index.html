@@ -170,6 +170,10 @@
         <div class="card"><div class="small">Этот месяц</div><div class="stat" id="sumThis">0 ₽</div></div>
         <div class="card"><div class="small">Прошлый месяц</div><div class="stat" id="sumPrev">0 ₽</div></div>
       </div>
+      <div class="row">
+        <div class="card" id="debtCard" style="cursor:pointer"><div class="small">Должны сейчас</div><div class="stat" id="sumDebt">0 ₽</div><div class="small" id="nDebt"></div></div>
+        <div class="card" id="soonCard" style="cursor:pointer"><div class="small">Срок кончится за 30 дней</div><div class="stat" id="sumSoon">0 ₽</div><div class="small" id="nSoon"></div></div>
+      </div>
       <h2>Последние оплаты</h2>
       <div class="card"><table id="payTable"></table></div>
     </section>
@@ -207,6 +211,11 @@
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
       </div>
       <button class="primary" id="saveSettings">Сохранить настройки</button>
+      <div class="card" style="margin-top:18px">
+        <b>Копия базы клиентов</b>
+        <div class="small" style="margin:4px 0 10px">Все клиенты, приставки, оплаты и пакеты одним файлом. Сохраните его себе в Telegram или на почту раз в неделю.</div>
+        <button id="backupBtn">Скачать копию базы</button>
+      </div>
       <div class="card hide" id="appCard" style="margin-top:18px">
         <b>Приложение «ARGEDA Админ»</b>
         <div class="small" id="appVer" style="margin:4px 0 10px"></div>
@@ -232,6 +241,8 @@ try { token = localStorage.getItem('argeda_token') || ''; } catch (e) { /* бе�
 
 let devices = {}, boxes = [], settings = {}, payments = [], filter = 'all', openId = null, openSig = '', offset = 0;
 const now = () => Date.now() + offset;
+// Приставка отмечается на сервере примерно раз в 5 минут: «в сети» — если была на связи за последние 11 минут.
+const ONLINE = 11 * 6e4;
 
 async function api(action, data) {
   // text/plain — «простой» запрос без предварительного OPTIONS (его не умеет сервер Google Apps Script).
@@ -251,7 +262,7 @@ const fmtCode = (c) => c ? String(c).replace(/^(\d{3})(\d{3})$/, '$1 $2') : '…
 function ago(t) {
   if (!t) return 'ТВ ещё не на связи';
   const m = Math.round((now() - t) / 6e4);
-  if (m < 2) return 'в сети';
+  if (m < 11) return 'в сети';
   if (m < 60) return m + ' мин назад';
   if (m < 60 * 24) return Math.round(m / 60) + ' ч назад';
   return Math.round(m / 1440) + ' дн назад';
@@ -282,7 +293,7 @@ function renderFilters() {
   const counts = { all: Object.keys(devices).length };
   for (const d of Object.values(devices)) { const k = state(d).key; counts[k] = (counts[k] || 0) + 1; if (k === 'pay') counts.late = (counts.late || 0) + 1; }
   $('stAll').textContent = counts.all;
-  $('stOn').textContent = Object.values(devices).filter((d) => d.seen && now() - d.seen < 3 * 6e4).length;
+  $('stOn').textContent = Object.values(devices).filter((d) => d.seen && now() - d.seen < ONLINE).length;
   $('stSoon').textContent = (counts.soon || 0) + (counts.late || 0);
   $('filters').innerHTML = FILTERS.map(([k, t]) => `<button data-f="${k}" class="${k === filter ? 'on' : ''}">${t}${counts[k] ? ' · ' + counts[k] : ''}</button>`).join('');
 }
@@ -302,7 +313,7 @@ function renderList() {
   }).sort((a, b) => (b.seen || b.created) - (a.seen || a.created));
   $('list').innerHTML = rows.length ? rows.map((d) => {
     const ctl = d.ctl || {}, st = state(d);
-    const online = d.seen && now() - d.seen < 3 * 6e4;
+    const online = d.seen && now() - d.seen < ONLINE;
     return `<div class="card dev" data-id="${d.id}">
       <span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${online ? 'on' : ''}"></span></span>
       <div class="main"><div class="name">${esc(ctl.name || d.login)} <span class="small">${esc(d.login)}</span></div>
@@ -313,7 +324,7 @@ function renderList() {
 $('list').onclick = (e) => { const el = e.target.closest('[data-id]'); if (el) openDevice(+el.dataset.id); };
 
 // ---- карточка приставки ----
-const sigOf = (id) => JSON.stringify(devices[id] ? [devices[id].ctl, devices[id].note, devices[id].phone, boxes.filter((b) => b.user_id === id).map((b) => b.id)] : null);
+const sigOf = (id) => JSON.stringify(devices[id] ? [devices[id].ctl, devices[id].note, devices[id].phone, devices[id].maxTv, payments.filter((p) => p.user_id === id).length, boxes.filter((b) => b.user_id === id).map((b) => b.id)] : null);
 function openDevice(id) { openId = id; openSig = sigOf(id); renderDevice(); $('sheet').classList.add('open'); }
 $('sheet').onclick = (e) => { if (e.target === $('sheet')) closeSheet(); };
 function closeSheet(force) {
@@ -345,13 +356,14 @@ function renderDevice() {
   const hist = payments.filter((p) => p.user_id === d.id);
   const pk = pl.pkg && packs.find((k) => k.id === pl.pkg);
   $('sheetBody').innerHTML = `
-    <div style="display:flex;align-items:center;gap:12px"><span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${d.seen && now() - d.seen < 3 * 6e4 ? 'on' : ''}"></span></span><div style="flex:1;min-width:0"><b style="font-size:20px">${esc(ctl.name || d.login)}</b><div class="small">логин: ${esc(d.login)} · ${ago(d.seen)}</div></div><button onclick="closeSheet()">✕</button></div>
+    <div style="display:flex;align-items:center;gap:12px"><span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${d.seen && now() - d.seen < ONLINE ? 'on' : ''}"></span></span><div style="flex:1;min-width:0"><b style="font-size:20px">${esc(ctl.name || d.login)}</b><div class="small">логин: ${esc(d.login)} · ${ago(d.seen)}</div></div><button onclick="closeSheet()">✕</button></div>
     <div class="banner ${bn.cls}"><b>${bn.t}</b><div class="small">${bn.s}</div></div>
 
     ${!ctl.playlist ? `<button class="primary big" onclick="connectExisting()">Подключить</button>` : `
     <div class="step">Клиент оплатил? Нажмите срок:</div>
     <div class="opts">${PLANS.map(([m, t]) => `<button onclick="extend(${m})">+ ${t}<span class="small">${prices[m] ? prices[m] + ' ₽' : 'цена не задана'}</span></button>`).join('')}</div>
-    <div class="small" style="margin:8px 2px 4px">Срок добавится к текущей дате окончания. ТВ включится в течение минуты.</div>`}
+    <div class="small" style="margin:8px 2px 4px">Срок добавится к текущей дате окончания. ТВ включится в течение минуты.</div>
+    ${bill && ctl.paidUntil ? `<button class="big" style="margin-top:6px" onclick="remind()">💬 Напомнить об оплате</button>` : ''}`}
 
     <details id="x-pl"><summary>📺 Плейлист${ctl.playlist ? ' · ' + esc(pk ? pk.name : 'все каналы') : ''}</summary><div>
       <div class="row">
@@ -374,11 +386,13 @@ function renderDevice() {
       <label>Телефон</label><input id="d-phone" value="${esc(d.phone)}" inputmode="tel">
       <label>Заметка (адрес)</label><input id="d-note" value="${esc(d.note)}">
       <div class="row" style="margin-top:12px"><button class="primary" onclick="saveAbon()">Сохранить</button><button onclick="newPassword()">Новый пароль</button></div>
-      <div class="small" style="margin-top:6px">Старый пароль не виден. «Новый пароль» придумает 4 цифры и предложит отправить их клиенту.</div>
+      <div class="small" style="margin-top:6px">Старый пароль не виден. «Новый пароль» придумает 6 цифр и предложит отправить их клиенту.</div>
     </div></details>
 
     <details id="x-box"><summary>📦 Приставки · ${myBoxes.length}</summary><div>
-      ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div></td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
+      <label>Сколько телевизоров можно на этот логин</label>
+      <div class="chips" style="margin-bottom:10px">${[1, 2, 3, 5].map((n) => `<button class="${(d.maxTv || 1) === n ? 'on' : ''}" onclick="setMaxTv(${n})">${n}</button>`).join('')}</div>
+      ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div>${b.err ? `<div class="small" style="color:var(--warn)">⚠ ${esc(b.err)}${b.errAt ? ' · ' + fmtShort(b.errAt) : ''}</div>` : ''}</td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
     </div></details>
 
     <details id="x-pay"><summary>💳 Оплата: дата, сумма, бесплатно</summary><div>
@@ -389,7 +403,7 @@ function renderDevice() {
         <div><label>Сумма в QR для этого клиента, ₽</label><input id="d-price" type="number" inputmode="numeric" value="${ctl.price ?? ''}" placeholder="${settings.p1 || ''}"></div>
       </div>
       <div style="margin-top:12px"><button onclick="savePrice()">Сохранить дату и сумму</button></div>
-      ${hist.length ? `<h3>История оплат</h3><table>${hist.map((p) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td><td class="small">до ${fmtShort(p.until)}</td></tr>`).join('')}</table>` : ''}
+      ${hist.length ? `<h3>История оплат</h3><table>${hist.map((p, i) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td><td class="small">до ${fmtShort(p.until)}</td><td style="text-align:right">${i === 0 ? `<button onclick="cancelPay(${p.id})">Отменить</button>` : ''}</td></tr>`).join('')}</table><div class="small">Нажали не тот срок? «Отменить» убирает последнюю оплату и возвращает прежнюю дату.</div>` : ''}
     </div></details>
 
     <details id="x-ctl"><summary>⛔ Отключить или удалить</summary><div>
@@ -429,7 +443,8 @@ window.shareText = async (text) => {
   try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch (e) { prompt('Скопируйте:', text); }
 };
 const credsText = (login, pass) => `ARGEDA TV\nЛогин: ${login}\nПароль: ${pass}\nВведите их в приложении ARGEDA TV 2 на телевизоре.`;
-const newPin = () => String(Math.floor(1000 + Math.random() * 9000));
+// 6 цифр: 4-значный пароль слишком легко подобрать.
+const newPin = () => String(Math.floor(100000 + Math.random() * 900000));
 
 window.closeSheet = closeSheet;
 window.saveAbon = () => change({ name: $('d-name').value.trim(), phone: $('d-phone').value.trim(), note: $('d-note').value.trim() }, 'Сохранено');
@@ -527,7 +542,7 @@ window.savePlaylist = () => {
   else { pl.url = $('d-url').value.trim(); if (!pl.url) return toast('Вставьте ссылку на плейлист'); }
   const set = { playlist: pl };
   if (!(devices[openId].ctl || {}).status) set.status = 'active';
-  change(set, 'Плейлист отправлен, на ТВ появится в течение минуты');
+  change(set, 'Плейлист отправлен. Включённый ТВ получит его в течение 5 минут, при запуске — сразу');
 };
 window.removePlaylist = () => confirm('Убрать плейлист с этой приставки?') && change({ playlist: null }, 'Плейлист убран');
 window.setBill = (on) => change({ bill: on }, on ? 'Оплата включена' : 'Оплата выключена');
@@ -538,6 +553,22 @@ window.extend = async (months) => {
   if (!confirm(`Клиент оплатил ${plan}${amount ? ' (' + amount + ' ₽)' : ''}?`)) return;
   try { const r = await api('extend', { id: openId, months }); toast('Оплачено до ' + fmtDate(r.until)); await refresh(true); } catch (e) { fail(e); }
 };
+window.setMaxTv = (n) => change({ maxTv: n }, n === 1 ? 'Можно на одном телевизоре' : 'Можно на ' + n + ' телевизорах');
+window.cancelPay = async (pay) => {
+  if (!confirm('Отменить эту оплату? Срок вернётся к прежней дате, сумма уйдёт из «Оплат».')) return;
+  try { await api('pay_cancel', { pay }); toast('Оплата отменена'); await refresh(true); } catch (e) { fail(e); }
+};
+/** Готовое сообщение клиенту о сроке и сумме — в WhatsApp, Telegram или SMS. */
+const reminderText = (d) => {
+  const ctl = d.ctl || {}, sum = ctl.price || settings.p1 || 0, name = (ctl.name || '').split(/[\s,]+/)[0];
+  const left = ctl.paidUntil - now();
+  return (name ? name + ', здравствуйте!' : 'Здравствуйте!') + '\n' +
+    (left > 0 ? 'Ваше ТВ ARGEDA оплачено до ' + fmtDate(ctl.paidUntil) + '.' : 'Срок оплаты ТВ ARGEDA закончился ' + fmtDate(ctl.paidUntil) + '.') +
+    (sum ? '\nК оплате ' + sum + ' ₽.' : '') +
+    (settings.qr ? '\nОплатить можно по QR-коду на экране ТВ: Настройки → Мой аккаунт → Оплатить.' : '') +
+    (settings.phone ? '\nТелефон: ' + settings.phone : '');
+};
+window.remind = () => shareText(reminderText(devices[openId]));
 window.savePrice = () => {
   const set = { price: $('d-price').value === '' ? null : +$('d-price').value };
   const u = $('d-until').value;
@@ -950,8 +981,23 @@ function renderMoney() {
   for (const p of payments) { if (p.at >= m0) sThis += p.amount; else if (p.at >= mPrev) sPrev += p.amount; }
   $('sumThis').textContent = sThis.toLocaleString('ru-RU') + ' ₽';
   $('sumPrev').textContent = sPrev.toLocaleString('ru-RU') + ' ₽';
+  // Должники и кто скоро должен заплатить: по сроку оплаты и цене клиента (или цене за месяц).
+  let nD = 0, sD = 0, nS = 0, sS = 0;
+  for (const u of Object.values(devices)) {
+    const c = u.ctl || {};
+    if (c.bill === false || !c.paidUntil || !c.playlist) continue;
+    const sum = +c.price || +settings.p1 || 0, left = c.paidUntil - now();
+    if (left < 0) { nD++; sD += sum; } else if (left < 30 * DAY) { nS++; sS += sum; }
+  }
+  const cl = (n) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'клиент' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'клиента' : 'клиентов');
+  $('sumDebt').textContent = sD.toLocaleString('ru-RU') + ' ₽'; $('nDebt').textContent = cl(nD);
+  $('sumSoon').textContent = sS.toLocaleString('ru-RU') + ' ₽'; $('nSoon').textContent = cl(nS);
   $('payTable').innerHTML = payments.slice(0, 300).map((p) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.name || p.login)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td></tr>`).join('') || '<tr><td class="small">Оплат пока нет</td></tr>';
 }
+
+const goFilter = (f) => { filter = f; document.querySelector('nav [data-tab="devices"]').click(); renderList(); };
+$('debtCard').onclick = () => goFilter('late');
+$('soonCard').onclick = () => goFilter('soon');
 
 // ---- настройки ----
 const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'promo'];
@@ -965,6 +1011,15 @@ $('saveSettings').onclick = async () => {
   for (const k of SKEYS) s[k] = $('s-' + k).value.trim();
   s.noSignup = $('s-noSignup').checked;
   try { const r = await api('settings', { settings: s }); settings = r.settings; toast('Настройки сохранены'); renderList(); } catch (e) { fail(e); }
+};
+
+$('backupBtn').onclick = async () => {
+  let r;
+  try { r = await api('backup'); } catch (e) { return fail(e); }
+  const name = 'argeda-baza-' + new Date(now()).toISOString().slice(0, 10) + '.json', text = JSON.stringify(r);
+  try { if (window.ArgedaApp && ArgedaApp.shareFile) { ArgedaApp.shareFile(name, text); return; } } catch (e) { /* старое приложение */ }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click();
 };
 
 // ---- обновление приложения (кнопка видна только внутри «ARGEDA Админ») ----
@@ -994,7 +1049,7 @@ async function refresh(force) {
   renderPacks();
   if (!settingsShown) { renderSettings(); settingsShown = true; }
   renderList(); renderMoney();
-  // Приставка отмечается раз в минуту — карточку перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
+  // Приставка отмечается раз в несколько минут — карточку перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
   if (openId) { const sig = sigOf(openId); if (force || sig !== openSig) { openSig = sig; renderDevice(); } }
   $('login').classList.add('hide'); $('app').classList.remove('hide'); $('logout').classList.remove('hide');
 }

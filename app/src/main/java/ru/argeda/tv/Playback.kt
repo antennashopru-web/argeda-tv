@@ -66,6 +66,12 @@ internal class Playback private constructor(private val app: Context) {
 
     private val retryRun = Runnable { start(triedHls) }
 
+    /** «Звук есть, картинки нет»: первый кадр так и не показан. */
+    private var firstFrame = false
+    private var noPic = false
+    private var picRetries = 0
+    private val picCheck = Runnable { checkPicture() }
+
     /**
      * Скорость сети запоминается между каналами и запусками приложения: новый канал сразу
      * берёт подходящее качество, без разгона с самого низкого.
@@ -203,6 +209,7 @@ internal class Playback private constructor(private val app: Context) {
         archBase = 0
         archTitle = ""
         retries = 0
+        picRetries = 0
         start(false)
     }
 
@@ -233,6 +240,8 @@ internal class Playback private constructor(private val app: Context) {
 
     fun stop() {
         ui.removeCallbacks(retryRun)
+        ui.removeCallbacks(picCheck)
+        noPic = false
         channel = null
         locked = false
         archStart = 0
@@ -250,6 +259,9 @@ internal class Playback private constructor(private val app: Context) {
 
     private fun start(asHls: Boolean) {
         ui.removeCallbacks(retryRun)
+        ui.removeCallbacks(picCheck)
+        firstFrame = false
+        noPic = false
         val p = player
         val c = channel
         if (p == null || c == null) {
@@ -331,8 +343,12 @@ internal class Playback private constructor(private val app: Context) {
             if (state == Player.STATE_READY) {
                 channel?.let { if (!isArchive()) st.alive(it) }
                 retries = 0
-                error = ""
+                if (!noPic) error = ""
                 fatal = false
+                if (!firstFrame && !noPic) {
+                    ui.removeCallbacks(picCheck)
+                    ui.postDelayed(picCheck, 6000)
+                }
             } else if (state == Player.STATE_ENDED) {
                 if (shifted) channel?.let { play(it) } // запись паузы кончилась — снова эфир
                 else if (isArchive()) seekArchive(position()) // запись закончилась — идём дальше по времени
@@ -356,8 +372,48 @@ internal class Playback private constructor(private val app: Context) {
         }
 
         override fun onTracksChanged(t: Tracks) {
+            // Видео есть, но приставка не умеет его декодировать (часто H.265 или MPEG-2): будет только звук.
+            val video = t.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+            if (video.isNotEmpty() && video.none { g -> (0 until g.length).any { g.isTrackSupported(it) } })
+                noPicture(video[0].getTrackFormat(0))
             notifyChanged()
         }
+
+        override fun onRenderedFirstFrame() {
+            firstFrame = true
+            ui.removeCallbacks(picCheck)
+            if (noPic) {
+                noPic = false
+                error = ""
+                notifyChanged()
+            }
+            channel?.let { Account.clearReport(app, it.name) }
+        }
+    }
+
+    /** Через 6 секунд после старта картинки всё ещё нет, а звук идёт: один раз переподключаемся, потом сообщаем. */
+    private fun checkPicture() {
+        val p = player ?: return
+        if (firstFrame || noPic || channel == null || locked || p.playbackState != Player.STATE_READY || !p.playWhenReady) return
+        val v = p.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return // радио: видео и не должно быть
+        if (picRetries == 0) {
+            picRetries++
+            start(triedHls)
+            return
+        }
+        noPicture(v.getTrackFormat(0))
+    }
+
+    private fun noPicture(f: androidx.media3.common.Format) {
+        if (noPic) return
+        noPic = true
+        ui.removeCallbacks(picCheck)
+        val fmt = listOfNotNull(codecName(f), if (f.width > 0) "${f.width}×${f.height}" else null).joinToString(", ")
+        error = "Звук есть, а картинки нет: эта приставка не может показать видео канала" + (if (fmt.isNotEmpty()) " ($fmt)" else "") +
+            ".\nПопробуйте другой канал."
+        fatal = false
+        notifyChanged()
+        channel?.let { Account.report(app, "Нет картинки: «" + it.name + "»" + (if (fmt.isNotEmpty()) " ($fmt)" else "")) }
     }
 
     /** Видео идёт или вот-вот пойдёт (буферизация, переподключение) — экран гасить нельзя. */
@@ -409,6 +465,16 @@ internal class Playback private constructor(private val app: Context) {
 
         private fun httpCode(e: PlaybackException): Int =
             (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0
+
+        private fun codecName(f: androidx.media3.common.Format): String? = when (f.sampleMimeType) {
+            MimeTypes.VIDEO_H265 -> "H.265"
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+            MimeTypes.VIDEO_VP9 -> "VP9"
+            MimeTypes.VIDEO_AV1 -> "AV1"
+            null -> null
+            else -> f.sampleMimeType
+        }
 
         private fun isCodec(code: Int): Boolean =
             code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED || code == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||

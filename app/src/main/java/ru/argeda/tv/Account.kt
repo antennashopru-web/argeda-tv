@@ -38,10 +38,12 @@ import java.util.concurrent.Executors
  *
  * Клиент входит по логину и паролю (или регистрируется сам). Своих плейлистов у клиента нет:
  * плейлист, срок оплаты, приостановку и экран «Оплатите по QR-коду» задаёт диспетчер в «ARGEDA Админ».
- * Приложение спрашивает сервер раз в минуту, пока открыто. Без связи работает по последнему ответу.
+ * Приложение спрашивает сервер раз в 5 минут, пока открыто (сразу — при каждом открытии; каждые 15 секунд — пока висит
+ * экран оплаты или ТВ ждёт подключения). Без связи работает по последнему ответу.
  */
 internal object Account {
-    private const val PERIOD = 60_000L
+    private const val PERIOD = 5 * 60_000L
+    private const val FAST = 15_000L
     private const val DAY = 24 * 3600_000L
     const val SRC_ID = "acct"
 
@@ -205,8 +207,9 @@ internal object Account {
         override fun run() {
             if (!running) return
             sync()
-            // Пока висит экран оплаты, проверяем чаще: после оплаты ТВ включится через несколько секунд.
-            H.postDelayed(this, if (block != null) 15_000L else PERIOD)
+            // Пока висит экран оплаты или ТВ ждёт подключения, проверяем чаще: ТВ включится через несколько секунд.
+            val fast = block != null || (::p.isInitialized && mode(app) == Mode.WAIT)
+            H.postDelayed(this, if (fast) FAST else PERIOD)
         }
     }
 
@@ -222,7 +225,7 @@ internal object Account {
     /** Запрос к серверу. Старые приставки (Android 5–7) могут не доверять сертификату сайта — тогда тот же адрес по http. */
     private fun call(action: String, body: JSONObject): JSONObject {
         body.put("key", key()).put("model", (Build.MANUFACTURER + " " + Build.MODEL).trim()).put("ver", ver())
-            .put("android", Build.VERSION.RELEASE)
+            .put("android", Build.VERSION.RELEASE).put("err", p.getString("err", "") ?: "")
         val u = "$url?a=$action"
         if (!p.getBoolean("plainHttp", false)) {
             try {
@@ -273,6 +276,23 @@ internal object Account {
         if (r.optLong("now") > 0) e.putLong("srvAt", r.getLong("now")).putLong("locAt", System.currentTimeMillis())
         e.apply()
         if (settings().optString("promo") != promo) H.post { Store.get(app).argedaChanged() }
+    }
+
+    /**
+     * Проблема с показом (например, «звук есть, картинки нет»): уходит диспетчеру со следующим опросом,
+     * в «ARGEDA Админ» видна в карточке клиента у этой приставки. Пустая строка — проблем нет.
+     */
+    @JvmStatic
+    fun report(c: Context, problem: String) {
+        init(c)
+        if ((p.getString("err", "") ?: "") != problem) p.edit().putString("err", problem.take(300)).apply()
+    }
+
+    /** Канал снова показывает картинку — убираем его проблему из отчёта. */
+    @JvmStatic
+    fun clearReport(c: Context, channel: String) {
+        init(c)
+        if ((p.getString("err", "") ?: "").contains("«$channel»")) p.edit().putString("err", "").apply()
     }
 
     /** Вход или регистрация с экрана входа. Ответ — на главном потоке: null — вошли, иначе текст ошибки. */
@@ -338,8 +358,14 @@ internal object Account {
         ""
     }
 
+    private var lastSync = 0L
+
     private fun sync() {
         if (busy) return
+        // Переход между экранами (список ↔ полный экран) снова запускает опрос: чаще раза в минуту не спрашиваем.
+        val t = android.os.SystemClock.elapsedRealtime()
+        if (block == null && mode(app) != Mode.WAIT && lastSync > 0 && t - lastSync < 60_000L) return
+        lastSync = t
         busy = true
         IO.execute {
             try {
