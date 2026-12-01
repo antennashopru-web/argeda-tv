@@ -261,9 +261,11 @@ internal object Account {
         val e = p.edit()
         if (r.optBoolean("auth")) e.putString("login", r.optString("login")).putString("ctl", (r.optJSONObject("ctl") ?: JSONObject()).toString())
         else e.remove("login").remove("ctl")
+        val promo = settings().optString("promo")
         r.optJSONObject("settings")?.let { e.putString("set", it.toString()) }
         if (r.optLong("now") > 0) e.putLong("srvAt", r.getLong("now")).putLong("locAt", System.currentTimeMillis())
         e.apply()
+        if (settings().optString("promo") != promo) H.post { Store.get(app).argedaChanged() }
     }
 
     /** Вход или регистрация с экрана входа. Ответ — на главном потоке: null — вошли, иначе текст ошибки. */

@@ -271,6 +271,7 @@ internal class Playback private constructor(private val app: Context) {
         }
         val sf = TimeShift.file
         if (shifted && sf != null) {
+            p.repeatMode = Player.REPEAT_MODE_OFF
             p.setMediaSource(ProgressiveMediaSource.Factory(TimeShift.Factory(sf)).createMediaSource(MediaItem.fromUri(Uri.fromFile(sf))))
             p.prepare()
             p.playWhenReady = true
@@ -278,6 +279,8 @@ internal class Playback private constructor(private val app: Context) {
             return
         }
         shifted = false
+        // Канал ARGEDA: ролик крутится по кругу без остановки.
+        p.repeatMode = if (c.loop && !isArchive()) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         val s = st.current()
         var url: String = c.url
         if (isArchive()) {

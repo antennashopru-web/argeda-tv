@@ -149,6 +149,8 @@
         <input id="s-graceDays" type="number" inputmode="numeric" placeholder="1">
         <label>Текст на экране клиента, пока плейлист не подключён</label>
         <textarea id="s-waitText" rows="2" placeholder="Ожидайте подключения. Оператор подключит каналы в ближайшее время."></textarea>
+        <label>Канал ARGEDA: ссылка на ролик (крутится по кругу у всех клиентов)</label>
+        <input id="s-promo" inputmode="url" placeholder="Пусто — ролик ARGEDA. «-» — канал выключен">
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
       </div>
       <button class="primary" id="saveSettings">Сохранить настройки</button>
@@ -401,7 +403,7 @@ function renderMoney() {
 }
 
 // ---- настройки ----
-const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays'];
+const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'promo'];
 let settingsShown = false;
 function renderSettings() {
   for (const k of SKEYS) $('s-' + k).value = settings[k] ?? '';
