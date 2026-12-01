@@ -109,7 +109,18 @@ internal class PlayerActivity : Activity(), Playback.Listener {
     private val hideInfoRun = Runnable { hideInfo() }
     private val hideSideRun = Runnable { hideSide() }
     private val hideEpgRun = Runnable { hideEpg() }
-    private val zapRun = Runnable { if (list.isNotEmpty()) pb.play(list[index]) }
+    private val zapRun = Runnable { if (list.isNotEmpty()) playSwitched(list[index]) }
+
+    /** Канал, выбранный переключением: перед ним может идти короткая реклама (если её включил диспетчер). */
+    private fun playSwitched(c: Channel) {
+        val ad = Ads.before(this, c)
+        if (ad == null) {
+            pb.play(c)
+            return
+        }
+        pb.playWithAd(c, ad)
+        Ui.toast(this, "Реклама · OK — пропустить")
+    }
     private val digitRun = Runnable { jumpToNumber() }
     private val seekRun = Runnable {
         seek.visibility = View.GONE
@@ -547,7 +558,7 @@ internal class PlayerActivity : Activity(), Playback.Listener {
         seekDelta = 0
         seek.visibility = View.GONE
         if (now) {
-            pb.play(c)
+            playSwitched(c)
             if (pb.locked) unlockNow() // выбрали канал 18+ сами — сразу спрашиваем код
         } else {
             pb.player?.stop()
@@ -1122,6 +1133,12 @@ internal class PlayerActivity : Activity(), Playback.Listener {
     }
 
     private fun handleKey(k: Int, repeat: Int): Boolean {
+        if (pb.adNext != null && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER ||
+                k == KeyEvent.KEYCODE_NUMPAD_ENTER || k == KeyEvent.KEYCODE_BACK)
+        ) {
+            pb.endAd() // пропустить рекламу
+            return true
+        }
         val sideOn = side.visibility == View.VISIBLE
         val infoOn = info.visibility == View.VISIBLE
         val epgOn = epgSide.visibility == View.VISIBLE

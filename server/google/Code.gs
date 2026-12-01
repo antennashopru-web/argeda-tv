@@ -12,7 +12,7 @@
 var ADMIN_SALT = '5d8fbcbcc46ed178';
 var ADMIN_HASH = 'd4c092cebf234d77a6280c1dc001441082004447787517159f125188de9e0957';
 
-var SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup', 'promo'];
+var SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup', 'promo', 'ad'];
 var NUM_SETTINGS = ['p1', 'p2', 'p3', 'p12', 'graceDays'];
 var PLANS = { 1: '1 месяц', 2: '2 месяца', 3: '3 месяца', 12: '1 год' };
 
@@ -128,6 +128,7 @@ function ctl(u, db) {
   var c = {};
   ['name', 'status', 'plan', 'msg'].forEach(function (k) { if (u[k]) c[k] = u[k]; });
   c.bill = u.bill !== false;
+  if (u.ads) c.ads = true;
   if (u.paidUntil > 0) c.paidUntil = u.paidUntil;
   if (u.price != null) c.price = u.price;
   if (u.playlist) {
@@ -323,6 +324,7 @@ function save(db, b) {
   }
   if ('bill' in f) u.bill = !!f.bill;
   if ('maxTv' in f) u.maxTv = Math.max(1, Math.min(10, Math.round(Number(f.maxTv) || 1)));
+  if ('ads' in f) u.ads = !!f.ads;
   if ('price' in f) u.price = f.price === null || f.price === '' ? null : Math.max(0, Math.round(Number(f.price) || 0));
   if ('paidUntil' in f) u.paidUntil = Math.max(0, Math.round(Number(f.paidUntil) || 0));
   if ('playlist' in f) {

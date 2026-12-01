@@ -111,6 +111,9 @@ internal object Account {
 
     fun paidUntil(): Long = ctl().optLong("paidUntil", 0)
 
+    /** Диспетчер включил этому клиенту короткую рекламу при переключении каналов. */
+    fun ads(c: Context): Boolean = mode(c) == Mode.OK && ctl().optBoolean("ads")
+
     /** Номер пакета каналов от диспетчера, 0 — показывать весь плейлист. */
     fun packId(c: Context): Int {
         init(c)
