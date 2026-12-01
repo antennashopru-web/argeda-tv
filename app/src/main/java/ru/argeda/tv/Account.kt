@@ -34,21 +34,18 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Аккаунт приставки и связь с панелью диспетчера (свой сервер: server/www/api.php на PHP-хостинге).
+ * Аккаунт клиента ARGEDA TV 2 и связь с диспетчером (свой сервер: server/www/api.php на PHP-хостинге).
  *
- * При первом запуске приставка получает свой 6-значный номер; диспетчер находит её по номеру в панели,
- * даёт плейлист, срок оплаты, приостанавливает или отправляет на экран «Оплатите по QR-коду».
+ * Клиент входит по логину и паролю (или регистрируется сам). Своих плейлистов у клиента нет:
+ * плейлист, срок оплаты, приостановку и экран «Оплатите по QR-коду» задаёт диспетчер в «ARGEDA Админ».
  * Приложение спрашивает сервер раз в минуту, пока открыто. Без связи работает по последнему ответу.
- *
- * Старые клиенты (у кого плейлист был ещё до этой версии) помечаются legacy: их плейлисты не трогаются,
- * сроков оплаты и блокировок у них нет, пока диспетчер сам не включит им оплату.
  */
 internal object Account {
     private const val PERIOD = 60_000L
     private const val DAY = 24 * 3600_000L
     const val SRC_ID = "acct"
 
-    enum class Mode { OFF, OK, WAIT, SUSPENDED, PAY, EXPIRED }
+    enum class Mode { OFF, LOGIN, OK, WAIT, SUSPENDED, PAY, EXPIRED }
 
     private val H = Handler(Looper.getMainLooper())
     private val IO = Executors.newSingleThreadExecutor()
@@ -64,7 +61,8 @@ internal object Account {
     /** Адрес сервера, например https://argeda.example.ru/api.php. Пусто — аккаунты выключены. */
     private var url = ""
 
-    /** Подключено ли приложение к серверу аккаунтов (в сборке есть настройки Firebase). */
+    /** Подключено ли приложение к серверу аккаунтов (в сборке задан адрес сервера). */
+    @JvmStatic
     fun enabled(c: Context): Boolean {
         init(c)
         return url.isNotEmpty()
@@ -75,19 +73,15 @@ internal object Account {
         app = c.applicationContext
         p = app.getSharedPreferences("account", Context.MODE_PRIVATE)
         url = app.getString(R.string.acct_url).trim()
-        // Старый клиент — у кого плейлист появился ещё до аккаунтов. Решается один раз, при первом запуске этой версии.
-        if (!p.contains("legacy")) p.edit().putBoolean("legacy", Store.get(app).sources.isNotEmpty()).apply()
     }
 
     // ---------- Сведения для экранов ----------
 
-    fun legacy(): Boolean = p.getBoolean("legacy", false)
+    fun loggedIn(c: Context): Boolean = enabled(c) && !p.getString("login", "").isNullOrEmpty()
 
-    /** «482 913» или пустая строка, пока номер не получен. */
-    fun code(c: Context): String {
+    fun login(c: Context): String {
         init(c)
-        val s = p.getString("code", "") ?: ""
-        return if (s.length == 6) s.substring(0, 3) + " " + s.substring(3) else s
+        return p.getString("login", "") ?: ""
     }
 
     private fun ctl(): JSONObject = try {
@@ -96,7 +90,7 @@ internal object Account {
         JSONObject()
     }
 
-    private fun settings(): JSONObject = try {
+    fun settings(): JSONObject = try {
         JSONObject(p.getString("set", "{}") ?: "{}")
     } catch (_: Exception) {
         JSONObject()
@@ -111,15 +105,13 @@ internal object Account {
         return srv + maxOf(0L, t - loc)
     }
 
-    private fun billing(): Boolean {
-        val c = ctl()
-        return if (legacy()) c.optBoolean("bill", false) else c.optBoolean("bill", true)
-    }
+    private fun billing(): Boolean = ctl().optBoolean("bill", true)
 
     fun paidUntil(): Long = ctl().optLong("paidUntil", 0)
 
     fun mode(c: Context): Mode {
         if (!enabled(c)) return Mode.OFF
+        if (!loggedIn(c)) return Mode.LOGIN
         val ctl = ctl()
         when (ctl.optString("status")) {
             "suspended" -> return Mode.SUSPENDED
@@ -130,39 +122,47 @@ internal object Account {
             val grace = settings().optInt("graceDays", 1) * DAY
             if (now() > until + grace) return Mode.EXPIRED
         }
-        // Новые приставки без плейлиста и оплаты ждут подключения, если диспетчер так настроил.
-        if (!legacy() && settings().optBoolean("needActivation", false) && !ctl.has("playlist") && until == 0L) return Mode.WAIT
+        if (!ctl.has("playlist")) return Mode.WAIT
         return Mode.OK
+    }
+
+    /** Текст на пустом главном экране, пока диспетчер не подключил плейлист. */
+    fun waitText(c: Context): String {
+        val sb = StringBuilder(settings().optString("waitText").ifBlank { "Ожидайте подключения. Оператор подключит каналы в ближайшее время." })
+        sb.append("\n\nВаш логин: ").append(login(c))
+        settings().optString("phone").takeIf { it.isNotBlank() }?.let { sb.append("\nТелефон оператора: ").append(it) }
+        return sb.toString()
     }
 
     private fun date(t: Long): String = SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(Date(t))
 
-    /** Строка в настройках: «Приставка № 482 913 · оплачено до 1 марта 2027». */
+    /** Строка в настройках: «Аккаунт: ivan · оплачено до 1 марта 2027». */
     fun label(c: Context): String {
-        if (!enabled(c)) return ""
-        val code = code(c)
-        val sb = StringBuilder("Приставка № ").append(code.ifEmpty { "…" })
+        val sb = StringBuilder("Аккаунт: ").append(login(c))
         val until = paidUntil()
         if (billing() && until > 0) sb.append(" · оплачено до ").append(date(until))
         return sb.toString()
     }
 
     fun showInfo(a: Activity) {
-        if (!enabled(a)) return
-        val code = code(a)
+        if (!loggedIn(a)) return
         val ctl = ctl()
         val set = settings()
-        val sb = StringBuilder()
-        if (code.isEmpty()) sb.append("Номер ещё не получен: нужна связь с интернетом.\n")
-        else sb.append("Номер приставки: ").append(code).append("\nСообщите его оператору, чтобы подключить или продлить ТВ.\n")
-        ctl.optString("name").takeIf { it.isNotBlank() }?.let { sb.append("\nАбонент: ").append(it) }
+        val sb = StringBuilder("Логин: ").append(login(a))
+        ctl.optString("name").takeIf { it.isNotBlank() }?.let { sb.append("\nИмя: ").append(it) }
         val until = paidUntil()
-        if (billing() && until > 0) {
+        if (!billing()) sb.append("\nПодписка: без срока")
+        else if (until > 0) {
             sb.append("\nОплачено до: ").append(date(until))
             ctl.optString("plan").takeIf { it.isNotBlank() }?.let { sb.append(" (").append(it).append(")") }
         }
         set.optString("phone").takeIf { it.isNotBlank() }?.let { sb.append("\n\nТелефон оператора: ").append(it) }
-        val b = AlertDialog.Builder(a).setTitle("Мой аккаунт").setMessage(sb.toString().trim()).setPositiveButton("OK", null)
+        val b = AlertDialog.Builder(a).setTitle("Мой аккаунт").setMessage(sb.toString())
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Выйти из аккаунта") { _, _ ->
+                AlertDialog.Builder(a).setMessage("Выйти из аккаунта на этом устройстве?")
+                    .setPositiveButton("Выйти") { _, _ -> logout(a) }.setNegativeButton("Отмена", null).show()
+            }
         if (billing() && qrText().isNotEmpty()) b.setNeutralButton("Оплатить") { _, _ -> showPay(a, Mode.OK, true) }
         b.show()
     }
@@ -212,12 +212,25 @@ internal object Account {
 
     // ---------- Сервер ----------
 
-    /**
-     * Один запрос раз в минуту: приставка называет свой секретный ключ (он есть только у неё),
-     * сервер отвечает номером, настройками диспетчера и своим временем.
-     * Старые приставки (Android 5–7) могут не доверять сертификату сайта — тогда тот же адрес по http.
-     */
-    private fun post(u: String, body: String): String? {
+    /** Запрос к серверу. Старые приставки (Android 5–7) могут не доверять сертификату сайта — тогда тот же адрес по http. */
+    private fun call(action: String, body: JSONObject): JSONObject {
+        body.put("key", key()).put("model", (Build.MANUFACTURER + " " + Build.MODEL).trim()).put("ver", ver())
+            .put("android", Build.VERSION.RELEASE)
+        val u = "$url?a=$action"
+        if (!p.getBoolean("plainHttp", false)) {
+            try {
+                return post(u, body.toString())
+            } catch (e: javax.net.ssl.SSLException) {
+                if (!u.startsWith("https://")) throw e
+                p.edit().putBoolean("plainHttp", true).apply()
+            }
+        }
+        return post(u.replaceFirst("https://", "http://"), body.toString())
+    }
+
+    class ServerError(msg: String) : Exception(msg)
+
+    private fun post(u: String, body: String): JSONObject {
         val c = URL(u).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15000
@@ -227,24 +240,73 @@ internal object Account {
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.outputStream.use { it.write(body.toByteArray()) }
-            if (c.responseCode != 200) return null
-            return c.inputStream.use { String(Net.readAll(it, 1 shl 20)) }
+            val code = c.responseCode
+            val s = (if (code in 200..299) c.inputStream else c.errorStream)?.use { String(Net.readAll(it, 1 shl 20)) } ?: ""
+            val j = try {
+                JSONObject(s)
+            } catch (_: Exception) {
+                throw java.io.IOException("Сервер ответил ошибкой $code")
+            }
+            if (code !in 200..299) throw ServerError(j.optString("error").ifBlank { "Ошибка сервера $code" })
+            return j
         } finally {
             c.disconnect()
         }
     }
 
-    private fun hello(body: String): String? {
-        val u = "$url?a=hello"
-        if (!p.getBoolean("plainHttp", false)) {
+    /** Сохранить ответ сервера: вошёл ли клиент, его настройки и время сервера. */
+    private fun save(r: JSONObject) {
+        val e = p.edit()
+        if (r.optBoolean("auth")) e.putString("login", r.optString("login")).putString("ctl", (r.optJSONObject("ctl") ?: JSONObject()).toString())
+        else e.remove("login").remove("ctl")
+        r.optJSONObject("settings")?.let { e.putString("set", it.toString()) }
+        if (r.optLong("now") > 0) e.putLong("srvAt", r.getLong("now")).putLong("locAt", System.currentTimeMillis())
+        e.apply()
+    }
+
+    /** Вход или регистрация с экрана входа. Ответ — на главном потоке: null — вошли, иначе текст ошибки. */
+    fun signIn(c: Context, register: Boolean, fields: JSONObject, done: (String?) -> Unit) {
+        init(c)
+        IO.execute {
+            val err = try {
+                val r = call(if (register) "register" else "login", fields)
+                save(r)
+                if (r.optBoolean("auth")) null else "Не удалось войти"
+            } catch (e: ServerError) {
+                e.message
+            } catch (_: Exception) {
+                "Нет связи с сервером. Проверьте интернет и попробуйте ещё раз"
+            }
+            H.post { done(err) }
+        }
+    }
+
+    /** Узнать настройки (телефон оператора, открыта ли регистрация) до входа. */
+    fun refresh(c: Context, done: () -> Unit) {
+        init(c)
+        IO.execute {
             try {
-                return post(u, body)
-            } catch (e: javax.net.ssl.SSLException) {
-                if (!u.startsWith("https://")) throw e
-                p.edit().putBoolean("plainHttp", true).apply()
+                save(call("hello", JSONObject()))
+            } catch (_: Exception) {
+            }
+            H.post { done() }
+        }
+    }
+
+    fun logout(a: Activity) {
+        IO.execute {
+            try {
+                call("logout", JSONObject())
+            } catch (_: Exception) {
             }
         }
-        return post(u.replaceFirst("https://", "http://"), body)
+        p.edit().remove("login").remove("ctl").remove("plSig").apply()
+        dismiss(block)
+        block = null
+        Playback.get(a).stop()
+        val st = Store.get(a)
+        st.byId(SRC_ID)?.let { st.removeSource(it) }
+        apply(false)
     }
 
     private fun key(): String {
@@ -278,29 +340,26 @@ internal object Account {
     }
 
     private fun syncNow() {
-        val req = JSONObject().put("key", key()).put("code", p.getString("code", "")).put("legacy", legacy())
-            .put("model", (Build.MANUFACTURER + " " + Build.MODEL).trim()).put("ver", ver()).put("android", Build.VERSION.RELEASE)
-        val r = JSONObject(hello(req.toString()) ?: return)
-        val code = r.optString("code")
-        val newCode = code != p.getString("code", "")
-        val e = p.edit().putString("code", code)
-            .putString("ctl", (r.optJSONObject("ctl") ?: JSONObject()).toString())
-            .putString("set", (r.optJSONObject("settings") ?: JSONObject()).toString())
-        if (r.optLong("now") > 0) e.putLong("srvAt", r.getLong("now")).putLong("locAt", System.currentTimeMillis())
-        e.apply()
-        H.post {
-            if (newCode) top.get()?.let { if (it is MainActivity) it.accountChanged() }
-            apply(true)
-        }
+        if (!loggedIn(app)) return
+        val r = call("hello", JSONObject())
+        save(r)
+        H.post { apply(true) }
     }
 
     // ---------- Применить ответ сервера ----------
 
     private fun apply(fresh: Boolean) {
         val a = top.get()?.takeUnless { it.isFinishing } ?: return
-        if (fresh) applyPlaylist(a)
+        if (fresh || !loggedIn(a)) applyPlaylist(a)
         val m = mode(a)
-        if (m == Mode.OK || m == Mode.OFF) {
+        if (m == Mode.LOGIN) {
+            dismiss(block)
+            block = null
+            if (a is PlayerActivity) a.finish()
+            else if (a !is LoginActivity) a.startActivity(android.content.Intent(a, LoginActivity::class.java))
+            return
+        }
+        if (m == Mode.OK || m == Mode.OFF || m == Mode.WAIT) {
             if (block != null) {
                 dismiss(block)
                 block = null
@@ -319,10 +378,11 @@ internal object Account {
         showPay(a, m, false)
     }
 
-    /** Плейлист от диспетчера — отдельный источник «acct»; свои плейлисты пользователя не трогаем. */
+    /** Плейлист от диспетчера — единственный источник «acct»: своих плейлистов у клиента нет. */
     private fun applyPlaylist(a: Activity) {
         val st = Store.get(a)
-        val pl = ctl().optJSONObject("playlist")
+        for (o in ArrayList(st.sources)) if (o.id != SRC_ID) st.removeSource(o)
+        val pl = if (loggedIn(a)) ctl().optJSONObject("playlist") else null
         val old = st.byId(SRC_ID)
         if (pl == null || (pl.optString("url").isBlank() && pl.optString("server").isBlank())) {
             if (old != null) {
@@ -391,7 +451,7 @@ internal object Account {
     private fun qrText(): String {
         val q = settings().optString("qr")
         if (q.isBlank()) return ""
-        return q.replace("{sum}", price().toString()).replace("{code}", p.getString("code", "") ?: "")
+        return q.replace("{sum}", price().toString()).replace("{login}", p.getString("login", "") ?: "")
     }
 
     private fun price(): Int {
@@ -407,7 +467,7 @@ internal object Account {
             block = null
         }
         val set = settings()
-        val code = code(a)
+        val login = p.getString("login", "") ?: ""
         val d = Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val pad = Ui.dp(a, 32)
@@ -438,7 +498,7 @@ internal object Account {
         val until = paidUntil()
         val body = when (m) {
             Mode.SUSPENDED -> set.optString("suspendText").ifBlank { "Чтобы возобновить просмотр, позвоните оператору." }
-            Mode.WAIT -> "Сообщите оператору номер приставки, и он подключит вам каналы."
+            Mode.WAIT -> "Ожидайте подключения."
             Mode.EXPIRED -> "Оплачено было до " + date(until) + ". Отсканируйте QR-код камерой телефона и оплатите. ТВ включится, как только оплата поступит."
             else -> set.optString("payText").ifBlank { "Отсканируйте QR-код камерой телефона или в приложении банка и оплатите. ТВ включится, как только оплата поступит." }
         }
@@ -446,7 +506,7 @@ internal object Account {
         col.addView(text(body, 20f, "#D9D3EE"))
         val sum = price()
         if (sum > 0 && m != Mode.SUSPENDED && m != Mode.WAIT) col.addView(text("Сумма: $sum ₽", 26f, "#FFFFFF", true))
-        if (code.isNotEmpty()) col.addView(text("Номер приставки: $code", 22f, "#C4B5FD", true))
+        if (login.isNotEmpty()) col.addView(text("Ваш логин: $login", 22f, "#C4B5FD", true))
         set.optString("phone").takeIf { it.isNotBlank() }?.let { col.addView(text("Телефон: $it", 20f, "#D9D3EE")) }
         if (closable) col.addView(text("«Назад» — закрыть", 16f, "#8C85A8"))
         root.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

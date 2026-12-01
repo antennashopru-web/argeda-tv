@@ -1,11 +1,14 @@
 <?php
 /*
- * ARGEDA TV — сервер аккаунтов приставок и панели диспетчера.
+ * ARGEDA TV 2 — сервер аккаунтов клиентов и панели диспетчера (приложение «ARGEDA Админ» и веб-панель).
  * Обычный PHP-хостинг (Beget): PHP 7.4+ и MySQL. Таблицы создаются сами при первом запросе.
  *
- * Приставка:  POST api.php?a=hello  {key, code, legacy, model, ver, android}
- *             → {code, ctl, settings, now}. key — секрет приставки (хранится на ней), на сервере только его хэш.
- * Панель:     POST api.php?a=login {password}, дальше по cookie: list, save, extend, delete, settings, logout.
+ * Клиент (приложение ARGEDA TV 2). Приставка хранит свой секретный ключ key, на сервере — только его хэш.
+ *   POST ?a=hello    {key, model, ver, android}                 → {auth, login, ctl, settings, now}
+ *   POST ?a=login    {key, login, password, ...}                → то же; приставка привязывается к клиенту
+ *   POST ?a=register {key, login, password, name, phone, ...}   → то же; новый клиент виден диспетчеру сразу
+ *   POST ?a=logout   {key}
+ * Диспетчер: POST ?a=admin_login {password}, дальше по cookie: list, create, save, extend, delete, unbind, settings, admin_logout.
  */
 
 declare(strict_types=1);
@@ -22,6 +25,8 @@ function out($data, int $code = 200): void {
     exit;
 }
 
+function fail(string $msg, int $code = 400): void { out(['error' => $msg], $code); }
+
 function db(): PDO {
     static $pdo = null;
     global $CFG;
@@ -31,38 +36,47 @@ function db(): PDO {
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
-    $pdo->exec("CREATE TABLE IF NOT EXISTS devices (
+    $pdo->exec("CREATE TABLE IF NOT EXISTS users (
         id INT AUTO_INCREMENT PRIMARY KEY,
-        code CHAR(6) NOT NULL UNIQUE,
-        key_hash CHAR(64) NOT NULL UNIQUE,
-        legacy TINYINT NOT NULL DEFAULT 0,
-        model VARCHAR(100) NOT NULL DEFAULT '',
-        ver VARCHAR(40) NOT NULL DEFAULT '',
-        android VARCHAR(20) NOT NULL DEFAULT '',
-        ip VARCHAR(45) NOT NULL DEFAULT '',
+        login VARCHAR(40) NOT NULL UNIQUE,
+        pass_hash VARCHAR(255) NOT NULL,
+        name VARCHAR(120) NOT NULL DEFAULT '',
+        phone VARCHAR(40) NOT NULL DEFAULT '',
+        note VARCHAR(255) NOT NULL DEFAULT '',
+        self_reg TINYINT NOT NULL DEFAULT 0,
         created BIGINT NOT NULL DEFAULT 0,
         seen BIGINT NOT NULL DEFAULT 0,
-        name VARCHAR(120) NOT NULL DEFAULT '',
-        note VARCHAR(255) NOT NULL DEFAULT '',
         status VARCHAR(16) NOT NULL DEFAULT '',
-        bill TINYINT NULL,
+        bill TINYINT NOT NULL DEFAULT 1,
         paid_until BIGINT NOT NULL DEFAULT 0,
         plan VARCHAR(40) NOT NULL DEFAULT '',
         price INT NULL,
         msg VARCHAR(255) NOT NULL DEFAULT '',
         playlist TEXT NULL
     ) CHARACTER SET utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS devices (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        key_hash CHAR(64) NOT NULL UNIQUE,
+        user_id INT NULL,
+        model VARCHAR(100) NOT NULL DEFAULT '',
+        ver VARCHAR(40) NOT NULL DEFAULT '',
+        android VARCHAR(20) NOT NULL DEFAULT '',
+        ip VARCHAR(45) NOT NULL DEFAULT '',
+        created BIGINT NOT NULL DEFAULT 0,
+        seen BIGINT NOT NULL DEFAULT 0,
+        INDEX (user_id)
+    ) CHARACTER SET utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS payments (
         id INT AUTO_INCREMENT PRIMARY KEY,
-        device_id INT NOT NULL,
-        code CHAR(6) NOT NULL DEFAULT '',
+        user_id INT NOT NULL,
+        login VARCHAR(40) NOT NULL DEFAULT '',
         name VARCHAR(120) NOT NULL DEFAULT '',
         at BIGINT NOT NULL,
         months INT NOT NULL DEFAULT 0,
         plan VARCHAR(40) NOT NULL DEFAULT '',
         amount INT NOT NULL DEFAULT 0,
         until BIGINT NOT NULL DEFAULT 0,
-        INDEX (at), INDEX (device_id)
+        INDEX (at), INDEX (user_id)
     ) CHARACTER SET utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS settings (k VARCHAR(32) PRIMARY KEY, v TEXT NOT NULL) CHARACTER SET utf8mb4");
     return $pdo;
@@ -71,14 +85,18 @@ function db(): PDO {
 function nowMs(): int { return (int) round(microtime(true) * 1000); }
 
 function body(): array {
-    $j = json_decode(file_get_contents('php://input') ?: '{}', true);
-    return is_array($j) ? $j : [];
+    static $b = null;
+    if ($b === null) {
+        $j = json_decode(file_get_contents('php://input') ?: '{}', true);
+        $b = is_array($j) ? $j : [];
+    }
+    return $b;
 }
 
 function str($v, int $max): string { return mb_substr(trim((string) ($v ?? '')), 0, $max); }
 
-/** Настройки диспетчера: телефон, QR, цены, напоминания. */
-const SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'needActivation'];
+/** Настройки диспетчера: телефон, QR, цены, тексты, напоминания. */
+const SETTING_KEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'noSignup'];
 const NUM_SETTINGS = ['p1', 'p2', 'p3', 'p12', 'graceDays'];
 
 function settings(): array {
@@ -87,138 +105,210 @@ function settings(): array {
         if (!in_array($row['k'], SETTING_KEYS, true)) continue;
         $v = $row['v'];
         if (in_array($row['k'], NUM_SETTINGS, true)) $v = (int) $v;
-        if ($row['k'] === 'needActivation') $v = $v === '1';
+        if ($row['k'] === 'noSignup') $v = $v === '1';
         $r[$row['k']] = $v;
     }
     return $r;
 }
 
-/** То, что видит приставка о себе (без служебных полей). */
-function ctl(array $d): array {
+/** То, что видит приложение клиента о своём аккаунте. */
+function ctl(array $u): array {
     $c = [];
-    foreach (['name', 'status', 'plan', 'msg'] as $k) if ($d[$k] !== '') $c[$k] = $d[$k];
-    if ($d['bill'] !== null) $c['bill'] = (bool) $d['bill'];
-    if ((int) $d['paid_until'] > 0) $c['paidUntil'] = (int) $d['paid_until'];
-    if ($d['price'] !== null) $c['price'] = (int) $d['price'];
-    if ($d['playlist']) {
-        $pl = json_decode($d['playlist'], true);
+    foreach (['name', 'status', 'plan', 'msg'] as $k) if ($u[$k] !== '') $c[$k] = $u[$k];
+    $c['bill'] = (bool) $u['bill'];
+    if ((int) $u['paid_until'] > 0) $c['paidUntil'] = (int) $u['paid_until'];
+    if ($u['price'] !== null) $c['price'] = (int) $u['price'];
+    if ($u['playlist']) {
+        $pl = json_decode($u['playlist'], true);
         if (is_array($pl)) $c['playlist'] = $pl;
     }
     return $c;
 }
 
-function newCode(string $want): string {
-    $q = db()->prepare('SELECT 1 FROM devices WHERE code = ?');
-    if (preg_match('/^\d{6}$/', $want)) {
-        $q->execute([$want]);
-        if (!$q->fetch()) return $want;
+function cleanLogin($v): string {
+    $l = mb_strtolower(trim((string) ($v ?? '')));
+    if (!preg_match('/^[a-z0-9._-]{3,40}$/u', $l) && !preg_match('/^\+?\d{6,15}$/', $l)) {
+        fail('Логин: от 3 символов, латинские буквы, цифры, точка, дефис (или номер телефона)');
     }
-    for ($i = 0; $i < 50; $i++) {
-        $c = (string) random_int(100000, 999999);
-        $q->execute([$c]);
-        if (!$q->fetch()) return $c;
-    }
-    out(['error' => 'no free code'], 500);
+    return $l;
 }
 
-// ---------- Приставка ----------
+function checkPassword($v): string {
+    $p = (string) ($v ?? '');
+    if (mb_strlen($p) < 4) fail('Пароль — не меньше 4 символов');
+    if (mb_strlen($p) > 100) fail('Слишком длинный пароль');
+    return $p;
+}
 
-function hello(): void {
+// ---------- Приложение клиента ----------
+
+function deviceKeyHash(): string {
+    $key = (string) (body()['key'] ?? '');
+    if (!preg_match('/^[0-9a-f]{32,128}$/', $key)) fail('bad key');
+    return hash('sha256', $key);
+}
+
+/** Найти или завести запись приставки и отметить, что она на связи. */
+function touchDevice(): array {
     $b = body();
-    $key = (string) ($b['key'] ?? '');
-    if (!preg_match('/^[0-9a-f]{32,128}$/', $key)) out(['error' => 'bad key'], 400);
-    $hash = hash('sha256', $key);
-    $pdo = db();
-    $q = $pdo->prepare('SELECT * FROM devices WHERE key_hash = ?');
-    $q->execute([$hash]);
-    $d = $q->fetch();
+    $hash = deviceKeyHash();
     $t = nowMs();
     $info = [str($b['model'] ?? '', 100), str($b['ver'] ?? '', 40), str($b['android'] ?? '', 20), str($_SERVER['REMOTE_ADDR'] ?? '', 45)];
+    $q = db()->prepare('SELECT * FROM devices WHERE key_hash = ?');
+    $q->execute([$hash]);
+    $d = $q->fetch();
     if (!$d) {
-        $code = newCode((string) ($b['code'] ?? ''));
-        $ins = $pdo->prepare('INSERT INTO devices (code, key_hash, legacy, model, ver, android, ip, created, seen) VALUES (?,?,?,?,?,?,?,?,?)');
-        $ins->execute(array_merge([$code, $hash, empty($b['legacy']) ? 0 : 1], $info, [$t, $t]));
+        db()->prepare('INSERT INTO devices (key_hash, model, ver, android, ip, created, seen) VALUES (?,?,?,?,?,?,?)')
+            ->execute(array_merge([$hash], $info, [$t, $t]));
         $q->execute([$hash]);
-        $d = $q->fetch();
-    } else {
-        $pdo->prepare('UPDATE devices SET model = ?, ver = ?, android = ?, ip = ?, seen = ? WHERE id = ?')
-            ->execute(array_merge($info, [$t, $d['id']]));
+        return $q->fetch();
     }
-    $set = settings();
-    out(['code' => $d['code'], 'legacy' => (bool) $d['legacy'], 'ctl' => (object) ctl($d), 'settings' => (object) $set, 'now' => $t]);
+    db()->prepare('UPDATE devices SET model = ?, ver = ?, android = ?, ip = ?, seen = ? WHERE id = ?')->execute(array_merge($info, [$t, $d['id']]));
+    return $d;
 }
 
-// ---------- Панель диспетчера ----------
+function user(int $id): ?array {
+    $q = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $q->execute([$id]);
+    return $q->fetch() ?: null;
+}
+
+function state(?array $u): void {
+    $t = nowMs();
+    if (!$u) out(['auth' => false, 'settings' => (object) publicSettings(), 'now' => $t]);
+    db()->prepare('UPDATE users SET seen = ? WHERE id = ?')->execute([$t, $u['id']]);
+    out(['auth' => true, 'login' => $u['login'], 'ctl' => (object) ctl($u), 'settings' => (object) publicSettings(), 'now' => $t]);
+}
+
+function publicSettings(): array {
+    $s = settings();
+    return $s;
+}
+
+function hello(): void {
+    $d = touchDevice();
+    state($d['user_id'] ? user((int) $d['user_id']) : null);
+}
+
+function clientLogin(): void {
+    $b = body();
+    $d = touchDevice();
+    usleep(300000); // перебор паролей медленный
+    $login = mb_strtolower(trim((string) ($b['login'] ?? '')));
+    $q = db()->prepare('SELECT * FROM users WHERE login = ?');
+    $q->execute([$login]);
+    $u = $q->fetch();
+    if (!$u || !password_verify((string) ($b['password'] ?? ''), $u['pass_hash'])) fail('Неверный логин или пароль', 403);
+    db()->prepare('UPDATE devices SET user_id = ? WHERE id = ?')->execute([$u['id'], $d['id']]);
+    state($u);
+}
+
+function register(): void {
+    $b = body();
+    if (!empty(settings()['noSignup'])) fail('Регистрация закрыта. Получите логин и пароль у оператора', 403);
+    $d = touchDevice();
+    $login = cleanLogin($b['login'] ?? '');
+    $pass = checkPassword($b['password'] ?? '');
+    $q = db()->prepare('SELECT 1 FROM users WHERE login = ?');
+    $q->execute([$login]);
+    if ($q->fetch()) fail('Такой логин уже занят, придумайте другой', 409);
+    $t = nowMs();
+    db()->prepare('INSERT INTO users (login, pass_hash, name, phone, self_reg, created, seen) VALUES (?,?,?,?,1,?,?)')
+        ->execute([$login, password_hash($pass, PASSWORD_DEFAULT), str($b['name'] ?? '', 120), str($b['phone'] ?? '', 40), $t, $t]);
+    $id = (int) db()->lastInsertId();
+    db()->prepare('UPDATE devices SET user_id = ? WHERE id = ?')->execute([$id, $d['id']]);
+    state(user($id));
+}
+
+function clientLogout(): void {
+    db()->prepare('UPDATE devices SET user_id = NULL WHERE key_hash = ?')->execute([deviceKeyHash()]);
+    out(['ok' => true]);
+}
+
+// ---------- Диспетчер ----------
 
 function startSession(): void {
     session_name('argeda_panel');
-    session_set_cookie_params(['lifetime' => 60 * 86400, 'path' => '/', 'httponly' => true, 'samesite' => 'Strict',
+    session_set_cookie_params(['lifetime' => 90 * 86400, 'path' => '/', 'httponly' => true, 'samesite' => 'Strict',
         'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off']);
-    ini_set('session.gc_maxlifetime', (string) (60 * 86400));
+    ini_set('session.gc_maxlifetime', (string) (90 * 86400));
     session_start();
 }
 
 function requireAdmin(): void {
     startSession();
-    if (empty($_SESSION['admin'])) out(['error' => 'login'], 401);
+    if (empty($_SESSION['admin'])) fail('login', 401);
     session_write_close();
 }
 
-function login(): void {
+function adminLogin(): void {
     global $CFG;
     startSession();
-    usleep(400000); // перебор пароля медленный
+    usleep(400000);
     $p = (string) (body()['password'] ?? '');
-    if ($p === '' || !password_verify($p, $CFG['admin_hash'])) out(['error' => 'Неверный пароль'], 403);
+    if ($p === '' || !password_verify($p, $CFG['admin_hash'])) fail('Неверный пароль', 403);
     session_regenerate_id(true);
     $_SESSION['admin'] = 1;
     out(['ok' => true]);
 }
 
-function deviceRow(array $d): array {
-    return ['id' => (int) $d['id'], 'code' => $d['code'], 'legacy' => (bool) $d['legacy'], 'model' => $d['model'], 'ver' => $d['ver'],
-        'android' => $d['android'], 'ip' => $d['ip'], 'created' => (int) $d['created'], 'seen' => (int) $d['seen'], 'note' => $d['note'], 'ctl' => (object) ctl($d)];
+function userRow(array $u): array {
+    return ['id' => (int) $u['id'], 'login' => $u['login'], 'phone' => $u['phone'], 'note' => $u['note'], 'selfReg' => (bool) $u['self_reg'],
+        'created' => (int) $u['created'], 'seen' => (int) $u['seen'], 'ctl' => (object) ctl($u)];
 }
 
 function listAll(): void {
-    $devs = array_map('deviceRow', db()->query('SELECT * FROM devices ORDER BY seen DESC')->fetchAll());
-    $pays = db()->query('SELECT id, device_id, code, name, at, months, plan, amount, until FROM payments ORDER BY at DESC LIMIT 2000')->fetchAll();
-    foreach ($pays as &$p) foreach (['id', 'device_id', 'at', 'months', 'amount', 'until'] as $k) $p[$k] = (int) $p[$k];
-    out(['devices' => $devs, 'payments' => $pays, 'settings' => (object) settings(), 'now' => nowMs()]);
+    $users = array_map('userRow', db()->query('SELECT * FROM users ORDER BY created DESC')->fetchAll());
+    $devs = db()->query('SELECT id, user_id, model, ver, android, ip, created, seen FROM devices WHERE user_id IS NOT NULL ORDER BY seen DESC')->fetchAll();
+    foreach ($devs as &$d) foreach (['id', 'user_id', 'created', 'seen'] as $k) $d[$k] = (int) $d[$k];
+    $pays = db()->query('SELECT id, user_id, login, name, at, months, plan, amount, until FROM payments ORDER BY at DESC LIMIT 3000')->fetchAll();
+    foreach ($pays as &$p) foreach (['id', 'user_id', 'at', 'months', 'amount', 'until'] as $k) $p[$k] = (int) $p[$k];
+    out(['users' => $users, 'devices' => $devs, 'payments' => $pays, 'settings' => (object) settings(), 'now' => nowMs()]);
 }
 
-function device(int $id): array {
-    $q = db()->prepare('SELECT * FROM devices WHERE id = ?');
-    $q->execute([$id]);
-    $d = $q->fetch();
-    if (!$d) out(['error' => 'Приставка не найдена'], 404);
-    return $d;
+function mustUser(int $id): array {
+    $u = user($id);
+    if (!$u) fail('Клиент не найден', 404);
+    return $u;
 }
 
-/** Изменить поля приставки: имя, заметка, статус, плейлист, оплата вкл/выкл, сумма, дата, сообщение. */
+function create(): void {
+    $b = body();
+    $login = cleanLogin($b['login'] ?? '');
+    $pass = checkPassword($b['password'] ?? '');
+    $q = db()->prepare('SELECT 1 FROM users WHERE login = ?');
+    $q->execute([$login]);
+    if ($q->fetch()) fail('Такой логин уже занят', 409);
+    db()->prepare('INSERT INTO users (login, pass_hash, name, phone, note, created) VALUES (?,?,?,?,?,?)')
+        ->execute([$login, password_hash($pass, PASSWORD_DEFAULT), str($b['name'] ?? '', 120), str($b['phone'] ?? '', 40), str($b['note'] ?? '', 255), nowMs()]);
+    out(['ok' => true, 'user' => userRow(user((int) db()->lastInsertId()))]);
+}
+
+/** Изменить клиента: имя, телефон, заметка, пароль, статус, плейлист, оплата вкл/выкл, сумма, дата, сообщение. */
 function save(): void {
     $b = body();
-    $d = device((int) ($b['id'] ?? 0));
+    $u = mustUser((int) ($b['id'] ?? 0));
     $f = $b['set'] ?? [];
-    if (!is_array($f)) out(['error' => 'bad'], 400);
+    if (!is_array($f)) fail('bad');
     $sets = [];
     $vals = [];
-    foreach (['name' => 120, 'note' => 255, 'msg' => 255, 'plan' => 40] as $k => $max) {
+    foreach (['name' => 120, 'phone' => 40, 'note' => 255, 'msg' => 255, 'plan' => 40] as $k => $max) {
         if (array_key_exists($k, $f)) { $sets[] = "$k = ?"; $vals[] = str($f[$k], $max); }
     }
+    if (array_key_exists('password', $f)) { $sets[] = 'pass_hash = ?'; $vals[] = password_hash(checkPassword($f['password']), PASSWORD_DEFAULT); }
     if (array_key_exists('status', $f)) {
         $s = (string) $f['status'];
-        if (!in_array($s, ['', 'active', 'suspended', 'pay'], true)) out(['error' => 'bad status'], 400);
+        if (!in_array($s, ['', 'active', 'suspended', 'pay'], true)) fail('bad status');
         $sets[] = 'status = ?'; $vals[] = $s;
     }
-    if (array_key_exists('bill', $f)) { $sets[] = 'bill = ?'; $vals[] = $f['bill'] === null ? null : ($f['bill'] ? 1 : 0); }
+    if (array_key_exists('bill', $f)) { $sets[] = 'bill = ?'; $vals[] = $f['bill'] ? 1 : 0; }
     if (array_key_exists('price', $f)) { $sets[] = 'price = ?'; $vals[] = $f['price'] === null || $f['price'] === '' ? null : max(0, (int) $f['price']); }
     if (array_key_exists('paidUntil', $f)) { $sets[] = 'paid_until = ?'; $vals[] = max(0, (int) $f['paidUntil']); }
     if (array_key_exists('playlist', $f)) {
         $pl = $f['playlist'];
         if ($pl === null) { $sets[] = 'playlist = NULL'; }
         else {
-            if (!is_array($pl)) out(['error' => 'bad playlist'], 400);
+            if (!is_array($pl)) fail('bad playlist');
             $clean = ['type' => ($pl['type'] ?? '') === 'xtream' ? 'xtream' : 'm3u'];
             foreach (['name' => 80, 'url' => 2000, 'server' => 300, 'user' => 120, 'pass' => 120, 'epg' => 2000] as $k => $max) {
                 $v = str($pl[$k] ?? '', $max);
@@ -228,10 +318,10 @@ function save(): void {
         }
     }
     if ($sets) {
-        $vals[] = $d['id'];
-        db()->prepare('UPDATE devices SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
+        $vals[] = $u['id'];
+        db()->prepare('UPDATE users SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
     }
-    out(['ok' => true, 'device' => deviceRow(device((int) $d['id']))]);
+    out(['ok' => true, 'user' => userRow(mustUser((int) $u['id']))]);
 }
 
 function addMonths(int $ms, int $n): int {
@@ -245,34 +335,41 @@ function addMonths(int $ms, int $n): int {
 /** Клиент оплатил: срок добавляется к текущей дате окончания (или к сегодня, если срок уже прошёл). */
 function extend(): void {
     $b = body();
-    $d = device((int) ($b['id'] ?? 0));
+    $u = mustUser((int) ($b['id'] ?? 0));
     $months = (int) ($b['months'] ?? 0);
     $plans = [1 => '1 месяц', 2 => '2 месяца', 3 => '3 месяца', 12 => '1 год'];
-    if (!isset($plans[$months])) out(['error' => 'bad months'], 400);
+    if (!isset($plans[$months])) fail('bad months');
     $set = settings();
-    $amount = isset($b['amount']) && $b['amount'] !== '' ? max(0, (int) $b['amount']) : (int) ($set['p' . $months] ?? 0);
+    $amount = isset($b['amount']) && $b['amount'] !== '' && $b['amount'] !== null ? max(0, (int) $b['amount']) : (int) ($set['p' . $months] ?? 0);
     $t = nowMs();
-    $until = addMonths(max($t, (int) $d['paid_until']), $months);
+    $until = addMonths(max($t, (int) $u['paid_until']), $months);
     $pdo = db();
     $pdo->beginTransaction();
-    $bill = $d['legacy'] && $d['bill'] === null ? 1 : $d['bill'];
-    $pdo->prepare("UPDATE devices SET paid_until = ?, plan = ?, status = 'active', msg = '', bill = ? WHERE id = ?")
-        ->execute([$until, $plans[$months], $bill, $d['id']]);
-    $pdo->prepare('INSERT INTO payments (device_id, code, name, at, months, plan, amount, until) VALUES (?,?,?,?,?,?,?,?)')
-        ->execute([$d['id'], $d['code'], $d['name'], $t, $months, $plans[$months], $amount, $until]);
+    $pdo->prepare("UPDATE users SET paid_until = ?, plan = ?, status = 'active', msg = '', bill = 1 WHERE id = ?")
+        ->execute([$until, $plans[$months], $u['id']]);
+    $pdo->prepare('INSERT INTO payments (user_id, login, name, at, months, plan, amount, until) VALUES (?,?,?,?,?,?,?,?)')
+        ->execute([$u['id'], $u['login'], $u['name'], $t, $months, $plans[$months], $amount, $until]);
     $pdo->commit();
     out(['ok' => true, 'until' => $until]);
 }
 
-function deleteDevice(): void {
-    $d = device((int) (body()['id'] ?? 0));
-    db()->prepare('DELETE FROM devices WHERE id = ?')->execute([$d['id']]);
+/** Удалить клиента: его приставки выходят из аккаунта, история оплат остаётся. */
+function deleteUser(): void {
+    $u = mustUser((int) (body()['id'] ?? 0));
+    db()->prepare('UPDATE devices SET user_id = NULL WHERE user_id = ?')->execute([$u['id']]);
+    db()->prepare('DELETE FROM users WHERE id = ?')->execute([$u['id']]);
+    out(['ok' => true]);
+}
+
+/** Выкинуть одну приставку из аккаунта (на ней снова экран входа). */
+function unbind(): void {
+    db()->prepare('UPDATE devices SET user_id = NULL WHERE id = ?')->execute([(int) (body()['device'] ?? 0)]);
     out(['ok' => true]);
 }
 
 function saveSettings(): void {
     $s = body()['settings'] ?? [];
-    if (!is_array($s)) out(['error' => 'bad'], 400);
+    if (!is_array($s)) fail('bad');
     $pdo = db();
     $up = $pdo->prepare('REPLACE INTO settings (k, v) VALUES (?, ?)');
     $del = $pdo->prepare('DELETE FROM settings WHERE k = ?');
@@ -280,7 +377,7 @@ function saveSettings(): void {
         if (!array_key_exists($k, $s)) continue;
         $v = $s[$k];
         if ($v === null || $v === '') { $del->execute([$k]); continue; }
-        if ($k === 'needActivation') $v = $v ? '1' : '0';
+        if ($k === 'noSignup') $v = $v ? '1' : '0';
         elseif (in_array($k, NUM_SETTINGS, true)) $v = (string) max(0, (int) $v);
         else $v = str($v, 1000);
         $up->execute([$k, $v]);
@@ -294,16 +391,21 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') out(['ok' => true, 'service' => 'arge
 try {
     switch ($_GET['a'] ?? '') {
         case 'hello': hello(); break;
-        case 'login': login(); break;
-        case 'logout': startSession(); $_SESSION = []; session_destroy(); out(['ok' => true]); break;
+        case 'login': clientLogin(); break;
+        case 'register': register(); break;
+        case 'logout': clientLogout(); break;
+        case 'admin_login': adminLogin(); break;
+        case 'admin_logout': startSession(); $_SESSION = []; session_destroy(); out(['ok' => true]); break;
         case 'list': requireAdmin(); listAll(); break;
+        case 'create': requireAdmin(); create(); break;
         case 'save': requireAdmin(); save(); break;
         case 'extend': requireAdmin(); extend(); break;
-        case 'delete': requireAdmin(); deleteDevice(); break;
+        case 'delete': requireAdmin(); deleteUser(); break;
+        case 'unbind': requireAdmin(); unbind(); break;
         case 'settings': requireAdmin(); saveSettings(); break;
-        default: out(['error' => 'unknown'], 404);
+        default: fail('unknown', 404);
     }
 } catch (Throwable $e) {
     error_log('argeda api: ' . $e->getMessage());
-    out(['error' => 'server'], 500);
+    out(['error' => 'Ошибка сервера'], 500);
 }

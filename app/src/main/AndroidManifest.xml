@@ -64,6 +64,12 @@
             android:theme="@style/PlayerTheme" />
 
         <activity
+            android:name=".LoginActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|orientation|screenLayout|smallestScreenSize"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".GuideActivity"
             android:configChanges="keyboard|keyboardHidden|navigation"
             android:exported="false" />

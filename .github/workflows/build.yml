@@ -52,7 +52,7 @@ jobs:
           chmod +x gradlew
           V="-PversionCode=$((100 + VERSION_CODE)) -PversionName=$VERSION_NAME"
           if [ "$SIGNED" = "1" ]; then
-            ./gradlew --no-daemon $V assembleDebug assembleRelease
+            ./gradlew --no-daemon $V assembleDebug assembleRelease :admin:assembleRelease
           else
             ./gradlew --no-daemon $V assembleDebug
           fi
@@ -63,6 +63,7 @@ jobs:
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/release/*.apk
+            admin/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
       # Каждый push в main выпускает релиз НОВОГО приложения ARGEDA TV 2 (ru.argeda.tv2).
@@ -75,11 +76,13 @@ jobs:
         run: |
           CODE=$((100 + VERSION_CODE))
           cp app/build/outputs/apk/release/app-release.apk "argeda-tv2-$CODE.apk"
+          # Приложение диспетчера «ARGEDA Админ» — в том же релизе (автообновление ТВ его не трогает).
+          cp admin/build/outputs/apk/release/admin-release.apk "argeda-admin-$CODE.apk"
           # Зрителю — одна понятная строка: «Что нового: …» из описания PR, иначе заголовок без «(#N)».
           MSG="$(git log -1 --pretty=%B)"
           NOTES="$(printf '%s\n' "$MSG" | sed -nE 's/^[[:space:]]*(Что|что) нового:[[:space:]]*//p' | head -n1)"
           [ -n "$NOTES" ] || NOTES="$(git log -1 --pretty=%s | sed -E 's/[[:space:]]*\(#[0-9]+\)[[:space:]]*$//')"
-          gh release create "v$VERSION_NAME" "argeda-tv2-$CODE.apk" \
+          gh release create "v$VERSION_NAME" "argeda-tv2-$CODE.apk" "argeda-admin-$CODE.apk" \
             --title "ARGEDA TV 2 $VERSION_NAME" --latest=false \
             --notes "$NOTES"
           echo "NOTES<<EOF_NOTES" >> "$GITHUB_ENV"; printf '%s\n' "$NOTES" >> "$GITHUB_ENV"; echo "EOF_NOTES" >> "$GITHUB_ENV"

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ARGEDA Админ</string>
+    <!-- Адрес панели на сервере аккаунтов, например https://argeda.example.ru/panel/ -->
+    <string name="panel_url" translatable="false"></string>
+</resources>

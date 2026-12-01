@@ -223,7 +223,8 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         channelsView.itemAnimator = null
         channelsView.setHasFixedSize(true)
 
-        source.setOnClickListener { if (narrow) pickGroup() else pickSource() }
+        // В ARGEDA TV 2 с аккаунтами своих плейлистов нет: вместо выбора плейлиста — «Мой аккаунт».
+        source.setOnClickListener { if (narrow) pickGroup() else if (acct()) Account.showInfo(this) else pickSource() }
         findViewById<View>(R.id.menu).setOnClickListener { menu() }
         val voice = findViewById<View>(R.id.voice)
         if (Voice.available(this)) {
@@ -232,7 +233,8 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         emptyBtn.setOnClickListener {
             val s = st.current()
-            if (s == null) addSource() else editSource(s)
+            if (acct()) Account.showInfo(this)
+            else if (s == null) addSource() else editSource(s)
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -260,7 +262,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
 
     /** Звук канала плавно нарастает, пока доигрывает хвост озвучки заставки. */
     private fun hint() {
-        Hint.maybeShow(this, st.current() != null) { addSource() }
+        if (!acct()) Hint.maybeShow(this, st.current() != null) { addSource() }
     }
 
     private fun splashDone() {
@@ -439,9 +441,14 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         if (s == null) {
             show(empty)
-            val code = if (Account.enabled(this)) Account.code(this) else ""
-            emptyText.text = if (code.isEmpty()) "Добавьте плейлист вашего IPTV-провайдера"
-            else "Добавьте плейлист вашего IPTV-провайдера\nили сообщите оператору номер приставки: $code"
+            if (acct()) {
+                emptyText.text = if (Account.loggedIn(this)) Account.waitText(this) else ""
+                emptyBtn.text = "Мой аккаунт"
+                emptyBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
+                source.text = "Аккаунт  ▾"
+                return
+            }
+            emptyText.text = "Добавьте плейлист вашего IPTV-провайдера"
             emptyBtn.text = "Добавить плейлист"
             emptyBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_plus, 0, 0, 0)
             source.text = "Плейлисты  ▾"
@@ -455,7 +462,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
             } else {
                 show(empty)
                 emptyText.text = if (st.status.isEmpty()) "В плейлисте нет каналов" else "Не удалось загрузить плейлист\n" + st.status
-                emptyBtn.text = "Изменить плейлист"
+                emptyBtn.text = if (acct()) "Мой аккаунт" else "Изменить плейлист"
                 emptyBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
             }
             if (narrow) source.text = "Плейлисты  ▾"
@@ -479,6 +486,8 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         if (sel == null) showInfo(null)
         playPending()
     }
+
+    private fun acct(): Boolean = Account.enabled(this)
 
     /** Диспетчер что-то поменял (плейлист, номер получен) — перерисовать экран. */
     fun accountChanged() {
@@ -1027,13 +1036,14 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         val items = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
         val s = st.current()
-        if (Account.enabled(this)) {
+        if (acct()) {
             items.add(Account.label(this))
             acts.add { Account.showInfo(this) }
+        } else {
+            // Плейлист выбирается здесь, в настройках (в верхней строке на ТВ его нет).
+            items.add(if (s == null) "Плейлист: добавить…" else "Плейлист: " + s.title() + "…")
+            acts.add { pickSource() }
         }
-        // Плейлист выбирается здесь, в настройках (в верхней строке на ТВ его нет).
-        items.add(if (s == null) "Плейлист: добавить…" else "Плейлист: " + s.title() + "…")
-        acts.add { pickSource() }
         if (s != null) {
             items.add("Обновить плейлист")
             acts.add {
@@ -1081,8 +1091,10 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
             items.add("Изменить PIN-код")
             acts.add { changePin() }
         }
-        items.add("Резервная копия настроек…")
-        acts.add { Backup.menu(this) }
+        if (!acct()) {
+            items.add("Резервная копия настроек…")
+            acts.add { Backup.menu(this) }
+        }
         items.add(if (st.splash()) "Заставка при запуске: выключить" else "Заставка при запуске: включить")
         acts.add { st.setSplash(!st.splash()) }
         val auto = getSharedPreferences("argeda", MODE_PRIVATE).getBoolean("autostart", false)
@@ -1109,8 +1121,10 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         items.add("Записи…")
         acts.add { recordings() }
-        items.add("Подсказка: как пользоваться")
-        acts.add { Hint.show(this, st.current() != null) { addSource() } }
+        if (!acct()) {
+            items.add("Подсказка: как пользоваться")
+            acts.add { Hint.show(this, st.current() != null) { addSource() } }
+        }
         items.add("О приложении")
         acts.add { about() }
         AlertDialog.Builder(this).setTitle("Настройки")

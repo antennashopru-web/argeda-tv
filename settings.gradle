@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = 'ArgedaTV'
-include ':app'
+include ':app', ':admin'
