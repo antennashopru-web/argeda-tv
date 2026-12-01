@@ -57,6 +57,10 @@ jobs:
             ./gradlew --no-daemon $V assembleDebug
           fi
 
+      # Сервер (Loader.gs в Google) сам скачивает Code.gs из main — сломанный Code.gs нельзя пускать в main.
+      - name: Проверка кода сервера
+        run: node server/test/loader-local.mjs
+
       - name: Проверка сервера аккаунтов
         continue-on-error: true
         run: |
