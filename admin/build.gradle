@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// «ARGEDA Админ» — приложение диспетчера: панель с сервера аккаунтов (server/www/panel) в окне приложения.
+def keystoreFile = rootProject.file('keystore.properties')
+def keystore = new Properties()
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystore.load(it) }
+
+android {
+    namespace 'ru.argeda.admin'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'ru.argeda.admin'
+        minSdk 21
+        targetSdk 35
+        versionCode((project.findProperty('versionCode') ?: '2') as int)
+        versionName((project.findProperty('versionName') ?: '1.0') as String)
+    }
+
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            release {
+                storeFile file(keystore['storeFile'])
+                storePassword keystore['storePassword']
+                keyAlias keystore['keyAlias']
+                keyPassword keystore['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (keystoreFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+
+    // Панель диспетчера (server/www/panel) встроена в приложение.
+    sourceSets {
+        main.assets.srcDirs = ['../server/www']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}

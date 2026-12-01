@@ -14,3 +14,4 @@ keystore.properties
 *.iml
 .DS_Store
 __pycache__/
+server/www/config.php

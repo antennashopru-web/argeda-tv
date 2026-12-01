@@ -17,8 +17,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorCompletionService
@@ -30,17 +28,21 @@ import java.util.regex.Pattern
 /**
  * Автообновление без магазина приложений: раз в 6 часов смотрим последний релиз на GitHub,
  * и если там APK с бо́льшим versionCode — предлагаем скачать и установить.
- * Файл релиза называется argeda-tv-КОД.apk, его выкладывает workflow сборки.
+ * Файл релиза называется argeda-tv2-КОД.apk, его выкладывает workflow сборки.
+ *
+ * Это новое приложение ARGEDA TV 2 (с аккаунтами). Его релизы на GitHub не помечаются «последними»,
+ * а запасная копия лежит в ветке update2: так старое приложение (argeda-tv-КОД.apk, ветка update)
+ * их не видит и остаётся на своей последней версии.
  */
 internal object Updater {
     const val REPO = "antennashopru-web/argeda-tv"
-    const val LATEST = "https://api.github.com/repos/$REPO/releases/latest"
+    const val LATEST = "https://api.github.com/repos/$REPO/releases?per_page=20"
 
     /** Копия APK в ветке update (её кладёт workflow сборки) — на случай, если сервер релизов GitHub сбоит. */
-    private const val MIRROR = "https://raw.githubusercontent.com/$REPO/update/"
+    private const val MIRROR = "https://raw.githubusercontent.com/$REPO/update2/"
     private const val OCTET = "application/octet-stream"
     private const val EVERY = 6 * 3600_000L
-    private val ASSET = Pattern.compile("argeda-tv-(\\d+)\\.apk")
+    private val ASSET = Pattern.compile("argeda-tv2-(\\d+)\\.apk")
     private val bg = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
 
@@ -132,8 +134,7 @@ internal object Updater {
     private const val MIRROR_INFO = MIRROR + "latest.json"
 
     /** Та же ветка update через CDN jsDelivr — не GitHub, на случай если провайдер режет все адреса GitHub. */
-    private const val CDN = "https://cdn.jsdelivr.net/gh/$REPO@update/"
-    private val TAG_CODE = Pattern.compile("/releases/tag/v\\d+\\.\\d+\\.(\\d+)$")
+    private const val CDN = "https://cdn.jsdelivr.net/gh/$REPO@update2/"
 
     /**
      * Узнать последнюю версию. У части провайдеров (особенно мобильных) api.github.com отвечает 5xx
@@ -159,12 +160,11 @@ internal object Updater {
             }
             cs.submit { fromMirror(Net.getTextQuick(MIRROR_INFO, Net.UA, 1 shl 16)) }
             cs.submit { fromMirror(Net.getTextQuick(CDN + "latest.json", Net.UA, 1 shl 16)) }
-            cs.submit { fromRedirect() ?: throw IOException("нет переадресации") }
             // Зеркала (особенно jsDelivr) могут несколько минут отдавать прошлую версию. Поэтому после
             // первого удачного ответа ждём остальные ещё до 4 с и берём самую новую версию из всех.
             var until = System.currentTimeMillis() + 20000
             var best: Release? = null
-            for (i in 0 until 4) {
+            for (i in 0 until 3) {
                 val left = until - System.currentTimeMillis()
                 val f = (if (left > 0) cs.poll(left, TimeUnit.MILLISECONDS) else null) ?: break
                 try {
@@ -188,6 +188,17 @@ internal object Updater {
     @JvmStatic
     @Throws(Exception::class)
     fun fromApi(json: String): Release {
+        // Список релизов: берём самый новый, где есть APK этого приложения (argeda-tv2-КОД.apk).
+        val t = json.trim()
+        if (t.startsWith("[")) {
+            val a = org.json.JSONArray(t)
+            var best = Release()
+            for (i in 0 until a.length()) {
+                val r = fromApi(a.getJSONObject(i).toString())
+                if (r.code > best.code) best = r
+            }
+            return best
+        }
         val j = JSONObject(json)
         val r = Release()
         r.tag = j.optString("tag_name", "")
@@ -216,30 +227,8 @@ internal object Updater {
         r.tag = j.optString("tag", "")
         r.size = j.optLong("size", 0)
         r.notes = cleanNotes(j.optString("notes", ""))
-        r.url = "https://github.com/$REPO/releases/download/${r.tag}/argeda-tv-${r.code}.apk"
+        r.url = "https://github.com/$REPO/releases/download/${r.tag}/argeda-tv2-${r.code}.apk"
         return r
-    }
-
-    /** github.com/…/releases/latest → …/releases/tag/v1.2.N; номер сборки N, versionCode = 100 + N. */
-    private fun fromRedirect(): Release? {
-        val c = URL("https://github.com/$REPO/releases/latest").openConnection() as HttpURLConnection
-        try {
-            c.instanceFollowRedirects = false
-            c.requestMethod = "HEAD"
-            c.connectTimeout = 8000
-            c.readTimeout = 10000
-            c.setRequestProperty("User-Agent", Net.UA)
-            val loc = (if (c.responseCode / 100 == 3) c.getHeaderField("Location") else null) ?: return null
-            val m = TAG_CODE.matcher(loc)
-            if (!m.find()) return null
-            val r = Release()
-            r.code = 100 + m.group(1)!!.toLong()
-            r.tag = loc.substring(loc.lastIndexOf('/') + 1)
-            r.url = "https://github.com/$REPO/releases/download/${r.tag}/argeda-tv-${r.code}.apk"
-            return r
-        } finally {
-            c.disconnect()
-        }
     }
 
     /** Откуда можно скачать APK, в порядке попыток. */
@@ -248,12 +237,11 @@ internal object Updater {
     @JvmStatic
     fun sources(browser: String?, api: String?, code: Long): List<Source> {
         val l = ArrayList<Source>()
-        val name = "argeda-tv-$code.apk"
+        val name = "argeda-tv2-$code.apk"
         // Через API: GitHub сразу отдаёт ссылку на хранилище файлов. Обычная ссылка релиза
         // (github.com/…/releases/download/…) временами отвечает 504, поэтому она не первая.
         if (!api.isNullOrEmpty()) l.add(Source(api, OCTET))
         if (!browser.isNullOrEmpty()) l.add(Source(browser, null))
-        l.add(Source("https://github.com/$REPO/releases/latest/download/$name", null))
         l.add(Source(MIRROR + name, null))
         l.add(Source(CDN + name, null))
         return l

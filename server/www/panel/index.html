@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#160F2A">
+<title>ARGEDA Админ</title>
+<style>
+  :root {
+    --bg: #F4F2FA; --panel: #FFFFFF; --text: #1B1033; --muted: #6B6390; --line: #E4DFF3;
+    --accent: #7C3AED; --accent2: #6D28D9; --ok: #059669; --warn: #D97706; --bad: #E11D48; --chip: #EEE8FC;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #120C22; --panel: #1E1638; --text: #F1EEFA; --muted: #A59CC6; --line: #2F2652; --chip: #2A2150; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 5; background: linear-gradient(90deg, #7C3AED, #A855F7); color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 12px; }
+  header b { font-size: 18px; flex: 1; }
+  header button { background: rgba(255,255,255,.18); color: #fff; border: 0; }
+  nav { display: flex; gap: 6px; padding: 10px 16px 0; overflow-x: auto; }
+  nav button { background: transparent; color: var(--muted); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 10px; }
+  nav button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  main { max-width: 860px; margin: 0 auto; padding: 12px 16px 80px; }
+  button { font: inherit; border-radius: 10px; padding: 9px 14px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .5; }
+  input, select, textarea { font: inherit; width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 8px 0; }
+  .dev { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+  .dev .main { flex: 1; min-width: 0; }
+  .dev .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .small { font-size: 13px; color: var(--muted); }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--chip); color: var(--accent2); white-space: nowrap; }
+  .badge.ok { background: #D1FAE5; color: #065F46; } .badge.warn { background: #FEF3C7; color: #92400E; }
+  .badge.bad { background: #FFE4E6; color: #9F1239; } .badge.grey { background: var(--chip); color: var(--muted); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .chips button { padding: 6px 11px; border-radius: 999px; font-size: 14px; }
+  .chips button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; } .row > * { flex: 1 1 140px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 520px) { .grid4 { grid-template-columns: repeat(2, 1fr); } }
+  .pay { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; }
+  .pay b { font-size: 17px; }
+  h2 { font-size: 18px; margin: 18px 0 6px; } h3 { font-size: 15px; margin: 16px 0 4px; color: var(--muted); font-weight: 600; }
+  .sheet { position: fixed; inset: 0; background: rgba(10,6,24,.55); z-index: 10; display: none; align-items: flex-end; justify-content: center; }
+  .sheet.open { display: flex; }
+  .sheet > div { background: var(--bg); width: 100%; max-width: 860px; max-height: 92vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 16px 16px 40px; }
+  .stat { font-size: 26px; font-weight: 700; }
+  .center { text-align: center; padding: 40px 16px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1B1033; color: #fff; padding: 10px 16px; border-radius: 12px; z-index: 20; display: none; }
+  .hide { display: none !important; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #C9C3DD; flex: none; } .dot.on { background: var(--ok); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; } td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header><b>ARGEDA Админ</b><button id="logout" class="hide">Выйти</button></header>
+
+<div id="login" class="center">
+  <p>Вход для диспетчера</p>
+  <form id="loginForm" style="max-width:320px;margin:0 auto;display:flex;flex-direction:column;gap:10px">
+    <input id="pw" type="password" placeholder="Пароль" autocomplete="current-password">
+    <button class="primary" type="submit">Войти</button>
+  </form>
+  <p class="small" id="loginMsg"></p>
+</div>
+
+<div id="app" class="hide">
+  <nav>
+    <button data-tab="devices" class="on">Клиенты</button>
+    <button data-tab="money">Оплаты</button>
+    <button data-tab="settings">Настройки</button>
+  </nav>
+  <main>
+    <section id="tab-devices">
+      <div style="display:flex;gap:8px"><input id="q" placeholder="Логин, имя или телефон" inputmode="search"><button class="primary" style="flex:none" onclick="newUser()">+ Клиент</button></div>
+      <div class="chips" id="filters"></div>
+      <div id="list"></div>
+    </section>
+
+    <section id="tab-money" class="hide">
+      <div class="row">
+        <div class="card"><div class="small">Этот месяц</div><div class="stat" id="sumThis">0 ₽</div></div>
+        <div class="card"><div class="small">Прошлый месяц</div><div class="stat" id="sumPrev">0 ₽</div></div>
+      </div>
+      <h2>Последние оплаты</h2>
+      <div class="card"><table id="payTable"></table></div>
+    </section>
+
+    <section id="tab-settings" class="hide">
+      <div class="card">
+        <label>Телефон оператора (виден клиентам)</label>
+        <input id="s-phone" placeholder="+7 900 000-00-00">
+        <label>Ссылка для QR-кода оплаты (СБП / ваш банк)</label>
+        <input id="s-qr" placeholder="https://qr.nspk.ru/…  или ссылка на перевод">
+        <div class="small">Можно вставить {sum} — подставится сумма, {login} — логин клиента.</div>
+        <label>Текст на экране оплаты</label>
+        <textarea id="s-payText" rows="2" placeholder="Отсканируйте QR-код камерой телефона и оплатите…"></textarea>
+        <label>Текст при приостановке</label>
+        <textarea id="s-suspendText" rows="2" placeholder="Чтобы возобновить просмотр, позвоните оператору."></textarea>
+      </div>
+      <div class="card">
+        <b>Цены, ₽</b>
+        <div class="grid4">
+          <div><label>1 месяц</label><input id="s-p1" type="number" inputmode="numeric"></div>
+          <div><label>2 месяца</label><input id="s-p2" type="number" inputmode="numeric"></div>
+          <div><label>3 месяца</label><input id="s-p3" type="number" inputmode="numeric"></div>
+          <div><label>Год</label><input id="s-p12" type="number" inputmode="numeric"></div>
+        </div>
+      </div>
+      <div class="card">
+        <label>Напоминать за сколько дней до конца (через запятую)</label>
+        <input id="s-remindDays" placeholder="5,1">
+        <label>Льготные дни после окончания срока</label>
+        <input id="s-graceDays" type="number" inputmode="numeric" placeholder="1">
+        <label>Текст на экране клиента, пока плейлист не подключён</label>
+        <textarea id="s-waitText" rows="2" placeholder="Ожидайте подключения. Оператор подключит каналы в ближайшее время."></textarea>
+        <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
+      </div>
+      <button class="primary" id="saveSettings">Сохранить настройки</button>
+    </section>
+  </main>
+</div>
+
+<div class="sheet" id="sheet"><div id="sheetBody"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DAY = 864e5;
+const PLANS = [[1, '1 месяц'], [2, '2 месяца'], [3, '3 месяца'], [12, '1 год']];
+// Адрес сервера: ?api=… (так открывает приложение «ARGEDA Админ»), иначе api.php рядом с панелью.
+const API = (new URLSearchParams(location.search).get('api') || window.ARGEDA_API || '../api.php') + '?a=';
+let token = '';
+try { token = localStorage.getItem('argeda_token') || ''; } catch (e) { /* без хранилища — вход каждый раз */ }
+
+let devices = {}, boxes = [], settings = {}, payments = [], filter = 'all', openId = null, openSig = '', offset = 0;
+const now = () => Date.now() + offset;
+
+async function api(action, data) {
+  // text/plain — «простой» запрос без предварительного OPTIONS (его не умеет сервер Google Apps Script).
+  const r = await fetch(API + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token }, data || {})) });
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* пусто */ }
+  const status = j.status || r.status;
+  if (status === 401) { showLogin(); throw new Error('Нужно войти'); }
+  if (!r.ok || j.error) throw new Error(j.error || ('ошибка ' + r.status));
+  return j;
+}
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 2500); }
+const fmtDate = (t) => t ? new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+const fmtShort = (t) => t ? new Date(t).toLocaleDateString('ru-RU') : '—';
+const fmtCode = (c) => c ? String(c).replace(/^(\d{3})(\d{3})$/, '$1 $2') : '…';
+function ago(t) {
+  if (!t) return 'ещё не выходила на связь';
+  const m = Math.round((now() - t) / 6e4);
+  if (m < 2) return 'в сети';
+  if (m < 60) return m + ' мин назад';
+  if (m < 60 * 24) return Math.round(m / 60) + ' ч назад';
+  return Math.round(m / 1440) + ' дн назад';
+}
+
+// ---- состояние приставки (так же считает приложение) ----
+function state(d) {
+  const ctl = d.ctl || {};
+  const bill = ctl.bill !== false;
+  const grace = (settings.graceDays ?? 1) * DAY;
+  const until = ctl.paidUntil || 0;
+  if (ctl.status === 'suspended') return { key: 'susp', text: 'Приостановлена', cls: 'bad' };
+  if (ctl.status === 'pay') return { key: 'pay', text: 'Экран оплаты', cls: 'bad' };
+  if (bill && until) {
+    const left = until - now();
+    if (left < -grace) return { key: 'late', text: 'Просрочена', cls: 'bad' };
+    if (left < 0) return { key: 'late', text: 'Льготный день', cls: 'warn' };
+    const maxRemind = Math.max(...String(settings.remindDays || '5,1').split(',').map(Number).filter((x) => x >= 0), 0);
+    if (left < maxRemind * DAY) return { key: 'soon', text: 'Осталось ' + Math.ceil(left / DAY) + ' дн', cls: 'warn' };
+    return { key: 'ok', text: 'Оплачено', cls: 'ok' };
+  }
+  if (!ctl.playlist) return { key: 'new', text: 'Ждёт подключения', cls: '' };
+  return { key: 'ok', text: 'Работает', cls: 'ok' };
+}
+
+const FILTERS = [['all', 'Все'], ['new', 'Новые'], ['soon', 'Скоро конец'], ['late', 'Просрочены'], ['susp', 'Приостановлены']];
+function renderFilters() {
+  const counts = { all: Object.keys(devices).length };
+  for (const d of Object.values(devices)) { const k = state(d).key; counts[k] = (counts[k] || 0) + 1; if (k === 'pay') counts.late = (counts.late || 0) + 1; }
+  $('filters').innerHTML = FILTERS.map(([k, t]) => `<button data-f="${k}" class="${k === filter ? 'on' : ''}">${t}${counts[k] ? ' · ' + counts[k] : ''}</button>`).join('');
+}
+$('filters').onclick = (e) => { const f = e.target.dataset.f; if (f) { filter = f; renderList(); } };
+$('q').oninput = () => renderList();
+
+function renderList() {
+  renderFilters();
+  const q = $('q').value.replace(/\s/g, '').toLowerCase();
+  const rows = Object.values(devices).filter((d) => {
+    const st = state(d).key;
+    if (filter !== 'all' && !(st === filter || (filter === 'late' && st === 'pay'))) return false;
+    if (!q) return true;
+    const name = d.login + ((d.ctl || {}).name || '') + (d.note || '') + (d.phone || '');
+    return name.replace(/\s/g, '').toLowerCase().includes(q);
+  }).sort((a, b) => (b.seen || b.created) - (a.seen || a.created));
+  $('list').innerHTML = rows.length ? rows.map((d) => {
+    const ctl = d.ctl || {}, st = state(d);
+    const online = d.seen && now() - d.seen < 3 * 6e4;
+    return `<div class="card dev" data-id="${d.id}">
+      <span class="dot ${online ? 'on' : ''}"></span>
+      <div class="main"><div class="name">${esc(ctl.name || d.login)} <span class="small">${esc(d.login)}</span></div>
+      <div class="small">${ctl.paidUntil ? 'до ' + fmtDate(ctl.paidUntil) + ' · ' : ''}${ago(d.seen)}${d.selfReg ? ' · сам зарегистрировался' : ''}</div></div>
+      <span class="badge ${st.cls}">${st.text}</span></div>`;
+  }).join('') : '<div class="center small">Пока пусто. Клиенты появятся здесь, когда зарегистрируются в ARGEDA TV 2, или создайте клиента кнопкой «+ Клиент».</div>';
+}
+$('list').onclick = (e) => { const el = e.target.closest('[data-id]'); if (el) openDevice(+el.dataset.id); };
+
+// ---- карточка приставки ----
+const sigOf = (id) => JSON.stringify(devices[id] ? [devices[id].ctl, devices[id].note, devices[id].phone, boxes.filter((b) => b.user_id === id).map((b) => b.id)] : null);
+function openDevice(id) { openId = id; openSig = sigOf(id); renderDevice(); $('sheet').classList.add('open'); }
+$('sheet').onclick = (e) => { if (e.target === $('sheet')) closeSheet(); };
+function closeSheet() { $('sheet').classList.remove('open'); openId = null; }
+
+function renderDevice() {
+  const d = devices[openId];
+  if (!d) { closeSheet(); return; }
+  const ctl = d.ctl || {}, pl = ctl.playlist || {}, st = state(d);
+  const bill = ctl.bill !== false;
+  const myBoxes = boxes.filter((b) => b.user_id === d.id);
+  const prices = { 1: settings.p1, 2: settings.p2, 3: settings.p3, 12: settings.p12 };
+  const hist = payments.filter((p) => p.user_id === d.id);
+  $('sheetBody').innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px"><b style="font-size:20px;flex:1">${esc(d.login)}</b><span class="badge ${st.cls}">${st.text}</span><button onclick="closeSheet()">✕</button></div>
+    <div class="small">${d.selfReg ? 'Зарегистрировался сам' : 'Создан вами'} ${fmtShort(d.created)} · ${ago(d.seen)}</div>
+
+    <h3>Клиент</h3>
+    <div class="card">
+      <label>Имя</label><input id="d-name" value="${esc(ctl.name)}" placeholder="Иван Петров">
+      <div class="row">
+        <div><label>Телефон</label><input id="d-phone" value="${esc(d.phone)}" inputmode="tel"></div>
+        <div><label>Заметка (адрес)</label><input id="d-note" value="${esc(d.note)}"></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button onclick="saveAbon()">Сохранить</button><button onclick="newPassword()">Новый пароль</button></div>
+    </div>
+
+    <h3>Приставки клиента</h3>
+    <div class="card">${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div></td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке.</span>'}</div>
+
+    <h3>Плейлист</h3>
+    <div class="card">
+      <div class="row">
+        <div><label>Тип</label><select id="d-type"><option value="m3u">Ссылка M3U</option><option value="xtream" ${pl.type === 'xtream' ? 'selected' : ''}>Xtream Codes</option></select></div>
+        <div><label>Название на ТВ</label><input id="d-plname" value="${esc(pl.name)}" placeholder="ARGEDA TV"></div>
+      </div>
+      <div id="d-m3u"><label>Ссылка на плейлист</label><input id="d-url" value="${esc(pl.url)}" placeholder="http://…/playlist.m3u8" inputmode="url"></div>
+      <div id="d-xt" class="row">
+        <div><label>Сервер</label><input id="d-server" value="${esc(pl.server)}" inputmode="url"></div>
+        <div><label>Логин</label><input id="d-user" value="${esc(pl.user)}"></div>
+        <div><label>Пароль</label><input id="d-pass" value="${esc(pl.pass)}"></div>
+      </div>
+      <label>Телепрограмма EPG (необязательно)</label><input id="d-epg" value="${esc(pl.epg)}" inputmode="url">
+      <div class="row" style="margin-top:10px"><button class="primary" onclick="savePlaylist()">Отправить на ТВ</button>${ctl.playlist ? '<button class="danger" onclick="removePlaylist()">Убрать плейлист</button>' : ''}</div>
+    </div>
+
+    <h3>Оплата</h3>
+    <div class="card">
+      <div>Оплачено до: <b>${fmtDate(ctl.paidUntil)}</b>${ctl.plan ? ' <span class="small">(' + esc(ctl.plan) + ')</span>' : ''}</div>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" style="width:auto" ${bill ? '' : 'checked'} onchange="setBill(!this.checked)"> Бесплатно, без срока оплаты</label>
+      <div class="small" style="margin:8px 0">Клиент оплатил — нажмите срок. Срок добавится к текущей дате окончания, ТВ включится в течение минуты.</div>
+      <div class="grid4">${PLANS.map(([m, t]) => `<button class="pay" onclick="extend(${m})"><b>+ ${t}</b><span class="small">${prices[m] ? prices[m] + ' ₽' : 'цена не задана'}</span></button>`).join('')}</div>
+      <div class="row" style="margin-top:10px">
+        <div><label>Сумма в QR для этого клиента, ₽</label><input id="d-price" type="number" inputmode="numeric" value="${ctl.price ?? ''}" placeholder="${settings.p1 || ''}"></div>
+        <div><label>Или поставить дату вручную</label><input id="d-until" type="date" value="${ctl.paidUntil ? new Date(ctl.paidUntil).toISOString().slice(0, 10) : ''}"></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button onclick="savePrice()">Сохранить сумму и дату</button></div>
+    </div>
+
+    <h3>Управление</h3>
+    <div class="card">
+      <label>Сообщение на экране оплаты/блокировки (необязательно)</label>
+      <input id="d-msg" value="${esc(ctl.msg)}" placeholder="Например: долг за ноябрь 300 ₽">
+      <div class="row" style="margin-top:10px">
+        ${ctl.status === 'pay' ? '<button onclick="setStatus(\'active\')">Убрать экран оплаты</button>' : '<button onclick="setStatus(\'pay\')">Отправить на «Оплатите по QR»</button>'}
+        ${ctl.status === 'suspended' ? '<button onclick="setStatus(\'active\')">Возобновить</button>' : '<button onclick="setStatus(\'suspended\')">Приостановить</button>'}
+      </div>
+      <div class="row" style="margin-top:10px"><button class="danger" onclick="removeDevice()">Удалить клиента</button></div>
+      <div class="small" style="margin-top:6px">Удаление стирает аккаунт: на его приставках снова будет экран входа. История оплат сохранится.</div>
+    </div>
+
+    ${hist.length ? `<h3>История оплат</h3><div class="card"><table>${hist.map((p) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td><td class="small">до ${fmtShort(p.until)}</td></tr>`).join('')}</table></div>` : ''}
+  `;
+  const sw = () => { const x = $('d-type').value === 'xtream'; $('d-m3u').classList.toggle('hide', x); $('d-xt').classList.toggle('hide', !x); };
+  $('d-type').onchange = sw; sw();
+}
+
+const fail = (e) => toast('Ошибка: ' + (e && e.message || e));
+async function change(set, msg) {
+  try { await api('save', { id: openId, set }); toast(msg); await refresh(true); } catch (e) { fail(e); }
+}
+
+window.closeSheet = closeSheet;
+window.saveAbon = () => change({ name: $('d-name').value.trim(), phone: $('d-phone').value.trim(), note: $('d-note').value.trim() }, 'Сохранено');
+window.newPassword = () => { const p = prompt('Новый пароль для ' + devices[openId].login + ' (не меньше 4 символов):'); if (p) change({ password: p }, 'Пароль изменён. Сообщите его клиенту'); };
+window.unbind = async (box) => { if (!confirm('Выйти из аккаунта на этой приставке?')) return; try { await api('unbind', { device: box }); toast('Готово, на приставке экран входа'); await refresh(true); } catch (e) { fail(e); } };
+window.newUser = () => {
+  $('sheetBody').innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px"><b style="font-size:20px;flex:1">Новый клиент</b><button onclick="closeSheet()">✕</button></div>
+    <div class="card">
+      <label>Логин (латиница, цифры или номер телефона)</label><input id="n-login" autocapitalize="none" autocomplete="off">
+      <label>Пароль</label><input id="n-pass" value="${Math.floor(1000 + Math.random() * 9000)}" autocomplete="off">
+      <label>Имя</label><input id="n-name">
+      <label>Телефон</label><input id="n-phone" inputmode="tel">
+      <div style="margin-top:12px"><button class="primary" onclick="createUser()">Создать</button></div>
+      <div class="small" style="margin-top:8px">Сообщите клиенту логин и пароль: он введёт их в ARGEDA TV 2.</div>
+    </div>`;
+  openId = null; $('sheet').classList.add('open');
+};
+window.createUser = async () => {
+  const login = $('n-login').value.trim(), pass = $('n-pass').value.trim();
+  try {
+    const r = await api('create', { login, password: pass, name: $('n-name').value.trim(), phone: $('n-phone').value.trim() });
+    toast('Клиент создан: ' + r.user.login + ' / ' + pass);
+    await refresh(); openDevice(r.user.id);
+  } catch (e) { fail(e); }
+};
+window.savePlaylist = () => {
+  const type = $('d-type').value;
+  const pl = { type, name: $('d-plname').value.trim(), epg: $('d-epg').value.trim() };
+  if (type === 'xtream') { pl.server = $('d-server').value.trim(); pl.user = $('d-user').value.trim(); pl.pass = $('d-pass').value.trim(); if (!pl.server || !pl.user) return toast('Укажите сервер и логин'); }
+  else { pl.url = $('d-url').value.trim(); if (!pl.url) return toast('Вставьте ссылку на плейлист'); }
+  const set = { playlist: pl };
+  if (!(devices[openId].ctl || {}).status) set.status = 'active';
+  change(set, 'Плейлист отправлен, на ТВ появится в течение минуты');
+};
+window.removePlaylist = () => confirm('Убрать плейлист с этой приставки?') && change({ playlist: null }, 'Плейлист убран');
+window.setBill = (on) => change({ bill: on }, on ? 'Оплата включена' : 'Оплата выключена');
+window.setStatus = (s) => change({ status: s, msg: $('d-msg').value.trim() }, { active: 'Готово, ТВ работает', pay: 'На ТВ показан экран оплаты', suspended: 'Приставка приостановлена' }[s]);
+window.extend = async (months) => {
+  const plan = PLANS.find((p) => p[0] === months)[1];
+  const amount = +settings['p' + months] || 0;
+  if (!confirm(`Клиент оплатил ${plan}${amount ? ' (' + amount + ' ₽)' : ''}?`)) return;
+  try { const r = await api('extend', { id: openId, months }); toast('Оплачено до ' + fmtDate(r.until)); await refresh(true); } catch (e) { fail(e); }
+};
+window.savePrice = () => {
+  const set = { price: $('d-price').value === '' ? null : +$('d-price').value };
+  const u = $('d-until').value;
+  if (u) set.paidUntil = new Date(u + 'T23:59:00').getTime();
+  change(set, 'Сохранено');
+};
+window.removeDevice = async () => {
+  const d = devices[openId];
+  if (!confirm('Удалить клиента ' + d.login + '? Плейлист и срок оплаты будут стёрты.')) return;
+  try { await api('delete', { id: openId }); toast('Удалено'); closeSheet(); await refresh(); } catch (e) { fail(e); }
+};
+
+// ---- оплаты ----
+function renderMoney() {
+  const d = new Date(now()), m0 = new Date(d.getFullYear(), d.getMonth(), 1).getTime(), mPrev = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime();
+  let sThis = 0, sPrev = 0;
+  for (const p of payments) { if (p.at >= m0) sThis += p.amount; else if (p.at >= mPrev) sPrev += p.amount; }
+  $('sumThis').textContent = sThis.toLocaleString('ru-RU') + ' ₽';
+  $('sumPrev').textContent = sPrev.toLocaleString('ru-RU') + ' ₽';
+  $('payTable').innerHTML = payments.slice(0, 300).map((p) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.name || p.login)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td></tr>`).join('') || '<tr><td class="small">Оплат пока нет</td></tr>';
+}
+
+// ---- настройки ----
+const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays'];
+let settingsShown = false;
+function renderSettings() {
+  for (const k of SKEYS) $('s-' + k).value = settings[k] ?? '';
+  $('s-noSignup').checked = !!settings.noSignup;
+}
+$('saveSettings').onclick = async () => {
+  const s = {};
+  for (const k of SKEYS) s[k] = $('s-' + k).value.trim();
+  s.noSignup = $('s-noSignup').checked;
+  try { const r = await api('settings', { settings: s }); settings = r.settings; toast('Настройки сохранены'); renderList(); } catch (e) { fail(e); }
+};
+
+// ---- вкладки ----
+document.querySelector('nav').onclick = (e) => {
+  const t = e.target.dataset.tab; if (!t) return;
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  for (const x of ['devices', 'money', 'settings']) $('tab-' + x).classList.toggle('hide', x !== t);
+  if (t === 'settings') renderSettings();
+};
+
+// ---- данные ----
+async function refresh(force) {
+  const r = await api('list');
+  offset = r.now - Date.now();
+  devices = {};
+  for (const d of r.users) devices[d.id] = d;
+  boxes = r.devices;
+  payments = r.payments; settings = r.settings;
+  if (!settingsShown) { renderSettings(); settingsShown = true; }
+  renderList(); renderMoney();
+  // Приставка отмечается раз в минуту — карточку перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
+  if (openId) { const sig = sigOf(openId); if (force || sig !== openSig) { openSig = sig; renderDevice(); } }
+  $('login').classList.add('hide'); $('app').classList.remove('hide'); $('logout').classList.remove('hide');
+}
+
+function showLogin() { $('login').classList.remove('hide'); $('app').classList.add('hide'); $('logout').classList.add('hide'); }
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try { const res = await api('admin_login', { password: $('pw').value }); token = res.token || ''; try { localStorage.setItem('argeda_token', token); } catch (x) { /* ничего */ } $('pw').value = ''; $('loginMsg').textContent = ''; await refresh(); }
+  catch (err) { $('loginMsg').textContent = err.message; }
+};
+$('logout').onclick = async () => { try { await api('admin_logout'); } catch (e) { /* всё равно */ } token = ''; try { localStorage.removeItem('argeda_token'); } catch (x) { /* ничего */ } showLogin(); };
+
+$('login').classList.add('hide');
+refresh().catch(() => {});
+setInterval(() => { if (!$('app').classList.contains('hide')) refresh().catch(() => {}); }, 20000);
+</script>
+</body>
+</html>

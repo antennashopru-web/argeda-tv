@@ -14,7 +14,9 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'ru.argeda.tv'
+        // Новое приложение ARGEDA TV 2 (аккаунты): своё имя пакета, ставится рядом со старым ru.argeda.tv
+        // и обновляется по своему каналу. Старое приложение заморожено на 1.2.219.
+        applicationId 'ru.argeda.tv2'
         minSdk 21
         targetSdk 35
         // CI подставляет номер сборки: -PversionCode=… -PversionName=…; по нему работает автообновление
@@ -65,4 +67,6 @@ dependencies {
     // Показ канала на телевизоре через Chromecast (только на телефоне, где есть сервисы Google)
     implementation 'com.google.android.gms:play-services-cast-framework:21.4.0'
     implementation 'androidx.mediarouter:mediarouter:1.7.0'
+    // QR-код для оплаты на экране приставки
+    implementation 'com.google.zxing:core:3.5.3'
 }

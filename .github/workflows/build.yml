@@ -15,7 +15,7 @@ jobs:
     env:
       # Номер версии растёт с каждой сборкой: по нему приложение понимает, что вышло обновление.
       VERSION_CODE: ${{ github.run_number }}
-      VERSION_NAME: 1.2.${{ github.run_number }}
+      VERSION_NAME: 2.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,10 +52,20 @@ jobs:
           chmod +x gradlew
           V="-PversionCode=$((100 + VERSION_CODE)) -PversionName=$VERSION_NAME"
           if [ "$SIGNED" = "1" ]; then
-            ./gradlew --no-daemon $V assembleDebug assembleRelease
+            ./gradlew --no-daemon $V assembleDebug assembleRelease :admin:assembleRelease
           else
             ./gradlew --no-daemon $V assembleDebug
           fi
+
+      - name: Проверка сервера аккаунтов
+        continue-on-error: true
+        run: |
+          U=$(sed -n 's#.*name="acct_url"[^>]*>\([^<]*\)<.*#\1#p' app/src/main/res/values/account.xml)
+          [ -n "$U" ] || { echo "Адрес сервера не задан"; exit 0; }
+          K=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          R=$(curl -sL -m 60 -H 'Content-Type: text/plain' --data "{\"key\":\"$K\",\"model\":\"ci\",\"ver\":\"ci\"}" "$U?a=hello" | head -c 600)
+          echo "Ответ: $R"
+          echo "$R" | grep -q '"auth"' || { echo "::warning::Сервер не отвечает JSON (возможно, доступ не «Все»)"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -63,47 +73,52 @@ jobs:
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/release/*.apk
+            admin/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
-      # Каждый push в main с ключом подписи выпускает релиз; приложения на устройствах находят его сами.
+      # Каждый push в main выпускает релиз НОВОГО приложения ARGEDA TV 2 (ru.argeda.tv2).
+      # Старое приложение ru.argeda.tv заморожено на 1.2.219: его каналы (releases/latest с argeda-tv-КОД.apk
+      # и ветку update) больше не трогаем — релиз не помечается «последним», копия кладётся в ветку update2.
       - name: Релиз для автообновления
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.SIGNED == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           CODE=$((100 + VERSION_CODE))
-          cp app/build/outputs/apk/release/app-release.apk "argeda-tv-$CODE.apk"
+          cp app/build/outputs/apk/release/app-release.apk "argeda-tv2-$CODE.apk"
+          # Приложение диспетчера «ARGEDA Админ» — в том же релизе (автообновление ТВ его не трогает).
+          cp admin/build/outputs/apk/release/admin-release.apk "argeda-admin-$CODE.apk"
           # Зрителю — одна понятная строка: «Что нового: …» из описания PR, иначе заголовок без «(#N)».
           MSG="$(git log -1 --pretty=%B)"
           NOTES="$(printf '%s\n' "$MSG" | sed -nE 's/^[[:space:]]*(Что|что) нового:[[:space:]]*//p' | head -n1)"
           [ -n "$NOTES" ] || NOTES="$(git log -1 --pretty=%s | sed -E 's/[[:space:]]*\(#[0-9]+\)[[:space:]]*$//')"
-          gh release create "v$VERSION_NAME" "argeda-tv-$CODE.apk" \
-            --title "ARGEDA TV $VERSION_NAME" \
+          gh release create "v$VERSION_NAME" "argeda-tv2-$CODE.apk" "argeda-admin-$CODE.apk" \
+            --title "ARGEDA TV 2 $VERSION_NAME" --latest=false \
             --notes "$NOTES"
           echo "NOTES<<EOF_NOTES" >> "$GITHUB_ENV"; printf '%s\n' "$NOTES" >> "$GITHUB_ENV"; echo "EOF_NOTES" >> "$GITHUB_ENV"
 
-      # Запасная копия APK в ветке update (raw.githubusercontent.com): приложение качает её,
-      # если сервер релизов GitHub отвечает ошибкой. В ветке всегда один коммит: APK с номером, он же под постоянным именем argeda-tv.apk и latest.json.
+      # Запасная копия APK в ветке update2 (raw.githubusercontent.com): приложение качает её,
+      # если сервер релизов GitHub отвечает ошибкой. В ветке всегда один коммит: APK с номером, он же под постоянным именем argeda-tv2.apk и latest.json.
       - name: Запасная копия для автообновления
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.SIGNED == '1'
         continue-on-error: true
         run: |
           CODE=$((100 + VERSION_CODE))
           D="$RUNNER_TEMP/update"
-          mkdir -p "$D" && cp "argeda-tv-$CODE.apk" "$D/" && cp "argeda-tv-$CODE.apk" "$D/argeda-tv.apk"
+          mkdir -p "$D" && cp "argeda-tv2-$CODE.apk" "$D/" && cp "argeda-tv2-$CODE.apk" "$D/argeda-tv2.apk"
           # latest.json — сведения о версии на случай, если api.github.com у пользователя не открывается.
-          jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-tv-$CODE.apk")" \
+          jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-tv2-$CODE.apk")" \
             --arg notes "$NOTES" '{code:$code, tag:$tag, size:$size, notes:$notes}' > "$D/latest.json"
           cd "$D"
-          git init -q -b update
-          # argeda-tv.apk — постоянная ссылка для ручной установки, всегда последняя версия.
-          git add "argeda-tv-$CODE.apk" argeda-tv.apk latest.json
+          git init -q -b update2
+          # argeda-tv2.apk — постоянная ссылка для ручной установки, всегда последняя версия.
+          git add "argeda-tv2-$CODE.apk" argeda-tv2.apk latest.json
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "ARGEDA TV $VERSION_NAME (код $CODE)"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" update
+            commit -q -m "ARGEDA TV 2 $VERSION_NAME (код $CODE)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" update2
           # jsDelivr кэширует ветку: сбрасываем кэш, чтобы через CDN сразу была видна новая версия.
-          for f in latest.json argeda-tv.apk "argeda-tv-$CODE.apk"; do
-            curl -fsS -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@update/$f" > /dev/null || echo "::warning::jsDelivr purge $f не удался"
+          for f in latest.json argeda-tv2.apk "argeda-tv2-$CODE.apk"; do
+            curl -fsS -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@update2/$f" > /dev/null || echo "::warning::jsDelivr purge $f не удался"
           done
 
       - name: Нет ключа подписи

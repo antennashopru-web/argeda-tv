@@ -1,0 +1,5 @@
+# Настройки сервера не отдаются по ссылке
+<Files "config.php">
+  Require all denied
+</Files>
+Options -Indexes
