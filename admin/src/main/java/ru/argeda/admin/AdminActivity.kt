@@ -52,7 +52,18 @@ class AdminActivity : Activity() {
                 )
             }
         }
-        setContentView(web)
+        // Android 15 рисует приложение под строкой состояния и под клавиатурой — отодвигаем панель от краёв.
+        val root = android.widget.FrameLayout(this)
+        root.setBackgroundColor(Color.parseColor("#0A3D5C"))
+        root.addView(web)
+        if (android.os.Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener { v, insets ->
+            val t = android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.displayCutout()
+            val i = insets.getInsets(t)
+            v.setPadding(i.left, i.top, i.right, i.bottom)
+            insets
+        }
+        window.navigationBarColor = Color.parseColor("#071D45")
+        setContentView(root)
         if (b != null) web.restoreState(b) else web.loadUrl(url)
     }
 
