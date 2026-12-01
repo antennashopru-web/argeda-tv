@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Светлая тема: ровный фон. Тёмная тема (по умолчанию) — drawable-night/app_bg.xml, бирюзово-синее «стекло». -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="@color/bg" /></shape>

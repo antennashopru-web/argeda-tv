@@ -1,28 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Тёмная тема ARGEDA TV (по умолчанию) -->
-    <color name="bg">#0D0A1A</color>
-    <color name="panel">#161127</color>
-    <color name="panel2">#1C1630</color>
+    <!-- Тёмная тема ARGEDA TV 2 (по умолчанию): дизайн «Стекло», бирюзово-синий фон (drawable-night/app_bg),
+         полупрозрачные стеклянные плашки, фиолетовые градиентные кнопки. -->
+    <color name="bg">#0A3352</color>
+    <color name="panel">#0B2F55</color>
+    <color name="panel2">#1FFFFFFF</color>
     <color name="accent">#7C3AED</color>
     <color name="accentEnd">#A855F7</color>
     <color name="accent2">#C4B5FD</color>
     <color name="accentLight">#A78BFA</color>
-    <color name="text">#F5F3FF</color>
-    <color name="muted">#A49BC4</color>
-    <color name="dim">#8A80AD</color>
-    <color name="focus">#2A2147</color>
-    <color name="focusRing">#C4B5FD</color>
-    <color name="selected">#211A38</color>
+    <color name="text">#EEF8FF</color>
+    <color name="muted">#A3C6D9</color>
+    <color name="dim">#7FA6BB</color>
+    <color name="focus">#40FFFFFF</color>
+    <color name="focusRing">#D8C8FF</color>
+    <color name="selected">#2BFFFFFF</color>
     <color name="live">#F43F5E</color>
     <color name="fav">#FBBF24</color>
-    <color name="onLight">#1B1033</color>
-    <color name="overlay">#EB0D0A1A</color>
-    <color name="border">#14FFFFFF</color>
-    <color name="border2">#1FFFFFFF</color>
-    <color name="sideBg">#F20D0A1A</color>
-    <color name="chBg">#99161127</color>
-    <color name="logoBg">#1FFFFFFF</color>
-    <color name="tabText">#C9C2E3</color>
-    <color name="previewBorder">#33A78BFA</color>
+    <color name="onLight">#0B2240</color>
+    <color name="overlay">#EB06203A</color>
+    <color name="border">#29FFFFFF</color>
+    <color name="border2">#3DFFFFFF</color>
+    <color name="sideBg">#F0072743</color>
+    <color name="chBg">#17FFFFFF</color>
+    <color name="logoBg">#26FFFFFF</color>
+    <color name="tabText">#CFE6F2</color>
+    <color name="previewBorder">#5522D3EE</color>
 </resources>

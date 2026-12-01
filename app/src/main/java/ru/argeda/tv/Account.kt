@@ -477,7 +477,7 @@ internal object Account {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(pad, pad, pad, pad)
-            setBackgroundColor(Color.parseColor("#160F2A"))
+            setBackgroundResource(R.drawable.bg_glass)
         }
         val col = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
@@ -505,12 +505,12 @@ internal object Account {
             else -> set.optString("payText").ifBlank { "Отсканируйте QR-код камерой телефона или в приложении банка и оплатите. ТВ включится, как только оплата поступит." }
         }
         ctl().optString("msg").takeIf { it.isNotBlank() }?.let { col.addView(text(it, 20f, "#FDE68A")) }
-        col.addView(text(body, 20f, "#D9D3EE"))
+        col.addView(text(body, 20f, "#DCEFF8"))
         val sum = price()
         if (sum > 0 && m != Mode.SUSPENDED && m != Mode.WAIT) col.addView(text("Сумма: $sum ₽", 26f, "#FFFFFF", true))
         if (login.isNotEmpty()) col.addView(text("Ваш логин: $login", 22f, "#C4B5FD", true))
-        set.optString("phone").takeIf { it.isNotBlank() }?.let { col.addView(text("Телефон: $it", 20f, "#D9D3EE")) }
-        if (closable) col.addView(text("«Назад» — закрыть", 16f, "#8C85A8"))
+        set.optString("phone").takeIf { it.isNotBlank() }?.let { col.addView(text("Телефон: $it", 20f, "#DCEFF8")) }
+        if (closable) col.addView(text("«Назад» — закрыть", 16f, "#7FA6BB"))
         root.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val q = qrText()
         if (q.isNotEmpty() && m != Mode.SUSPENDED && m != Mode.WAIT) qr(q, Ui.dp(a, 260))?.let { bmp ->
@@ -525,7 +525,7 @@ internal object Account {
             root.addView(iv, lp)
         }
         d.setContentView(root)
-        d.window?.setBackgroundDrawable(ColorDrawable(Color.parseColor("#160F2A")))
+        d.window?.setBackgroundDrawable(ColorDrawable(Color.parseColor("#0A3352")))
         d.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         d.setCancelable(closable)
         d.setOwnerActivity(a)

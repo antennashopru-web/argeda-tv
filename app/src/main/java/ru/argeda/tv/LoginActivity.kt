@@ -43,7 +43,7 @@ internal class LoginActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val dark = Color.parseColor("#160F2A")
+        val dark = Color.parseColor("#0A3352")
         window.decorView.setBackgroundColor(dark)
         val pad = Ui.dp(this, 24)
         val col = LinearLayout(this).apply {
@@ -54,7 +54,7 @@ internal class LoginActivity : Activity() {
         col.addView(ImageView(this).apply { setImageResource(R.drawable.brand_mark) }, LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)))
         title = text(26f, "#FFFFFF", true)
         col.addView(title)
-        hint = text(16f, "#C9C2E3", false)
+        hint = text(16f, "#CFE6F2", false)
         col.addView(hint)
         name = field("Имя", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
         phone = field("Телефон", InputType.TYPE_CLASS_PHONE)
@@ -82,7 +82,7 @@ internal class LoginActivity : Activity() {
         }
         val outer = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            setBackgroundColor(dark)
+            setBackgroundResource(R.drawable.bg_glass)
             addView(scroll, LinearLayout.LayoutParams(minOf(Ui.dp(this@LoginActivity, 460), resources.displayMetrics.widthPixels), ViewGroup.LayoutParams.MATCH_PARENT))
         }
         setContentView(outer)
@@ -114,22 +114,22 @@ internal class LoginActivity : Activity() {
         setSingleLine()
         textSize = 18f
         setTextColor(Color.WHITE)
-        setHintTextColor(Color.parseColor("#8C85A8"))
+        setHintTextColor(Color.parseColor("#7FA6BB"))
         val p = Ui.dp(this@LoginActivity, 14)
         setPadding(p, p, p, p)
-        background = bg("#231A40", "#3A2F63")
-        setOnFocusChangeListener { v, f -> v.background = if (f) bg("#2B2050", "#A855F7") else bg("#231A40", "#3A2F63") }
+        background = bg("#1FFFFFFF", "#3DFFFFFF")
+        setOnFocusChangeListener { v, f -> v.background = if (f) bg("#33FFFFFF", "#D8C8FF") else bg("#1FFFFFFF", "#3DFFFFFF") }
     }
 
     private fun button(primary: Boolean) = Button(this).apply {
         isAllCaps = false
         textSize = 18f
         setTextColor(Color.WHITE)
-        background = if (primary) bg("#7C3AED", "#7C3AED") else bg("#00000000", "#3A2F63")
+        background = if (primary) bg("#7C3AED", "#7C3AED") else bg("#14FFFFFF", "#3DFFFFFF")
         setOnFocusChangeListener { v, f ->
             v.background = when {
                 primary -> bg(if (f) "#9F67FF" else "#7C3AED", if (f) "#FFFFFF" else "#7C3AED")
-                else -> bg(if (f) "#2B2050" else "#00000000", if (f) "#A855F7" else "#3A2F63")
+                else -> bg(if (f) "#33FFFFFF" else "#14FFFFFF", if (f) "#D8C8FF" else "#3DFFFFFF")
             }
         }
     }
