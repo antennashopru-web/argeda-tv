@@ -65,4 +65,6 @@ dependencies {
     // Показ канала на телевизоре через Chromecast (только на телефоне, где есть сервисы Google)
     implementation 'com.google.android.gms:play-services-cast-framework:21.4.0'
     implementation 'androidx.mediarouter:mediarouter:1.7.0'
+    // QR-код для оплаты на экране приставки
+    implementation 'com.google.zxing:core:3.5.3'
 }

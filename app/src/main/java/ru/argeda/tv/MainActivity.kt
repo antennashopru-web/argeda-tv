@@ -284,6 +284,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
     override fun onStart() {
         super.onStart()
         Alerts.attach(this)
+        Account.attach(this)
         pb.acquire()
         preview.player = pb.player
         if (splash?.showing() == true) pb.player?.volume = 0f
@@ -316,6 +317,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         HomeChannel.update(this)
         super.onStop()
         Alerts.detach(this)
+        Account.detach(this)
         splash?.cancel()
         splash = null
         previewRun?.let { ui.removeCallbacks(it) }
@@ -437,7 +439,9 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         if (s == null) {
             show(empty)
-            emptyText.text = "Добавьте плейлист вашего IPTV-провайдера"
+            val code = if (Account.enabled(this)) Account.code(this) else ""
+            emptyText.text = if (code.isEmpty()) "Добавьте плейлист вашего IPTV-провайдера"
+            else "Добавьте плейлист вашего IPTV-провайдера\nили сообщите оператору номер приставки: $code"
             emptyBtn.text = "Добавить плейлист"
             emptyBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_plus, 0, 0, 0)
             source.text = "Плейлисты  ▾"
@@ -474,6 +478,11 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         if (sel == null) showInfo(null)
         playPending()
+    }
+
+    /** Диспетчер что-то поменял (плейлист, номер получен) — перерисовать экран. */
+    fun accountChanged() {
+        if (!isFinishing) render()
     }
 
     private fun show(v: View) {
@@ -1018,6 +1027,10 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         val items = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
         val s = st.current()
+        if (Account.enabled(this)) {
+            items.add(Account.label(this))
+            acts.add { Account.showInfo(this) }
+        }
         // Плейлист выбирается здесь, в настройках (в верхней строке на ТВ его нет).
         items.add(if (s == null) "Плейлист: добавить…" else "Плейлист: " + s.title() + "…")
         acts.add { pickSource() }

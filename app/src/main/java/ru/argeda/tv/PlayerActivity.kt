@@ -450,6 +450,7 @@ internal class PlayerActivity : Activity(), Playback.Listener {
     override fun onStart() {
         super.onStart()
         Alerts.attach(this)
+        Account.attach(this)
         if (list.isEmpty()) return
         hideSystemUi()
         pb.acquire()
@@ -482,6 +483,7 @@ internal class PlayerActivity : Activity(), Playback.Listener {
         super.onStop()
         ui.removeCallbacksAndMessages(null)
         Alerts.detach(this)
+        Account.detach(this)
         if (!::pb.isInitialized || list.isEmpty()) return
         pb.removeListener(this)
         video.player = null
