@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Фон «Стекло» (дизайн Kie, 2026-12): бирюзово-синий градиент с мягкими пятнами света. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><gradient android:type="linear" android:angle="300"
+            android:startColor="#0A4A63" android:centerColor="#0A3366" android:endColor="#071D45" /></shape>
+    </item>
+    <item>
+        <shape><gradient android:type="radial" android:gradientRadius="560dp" android:centerX="0.92" android:centerY="0.05"
+            android:startColor="#5522D3EE" android:endColor="#0022D3EE" /></shape>
+    </item>
+    <item>
+        <shape><gradient android:type="radial" android:gradientRadius="480dp" android:centerX="0.0" android:centerY="0.55"
+            android:startColor="#408B5CF6" android:endColor="#008B5CF6" /></shape>
+    </item>
+    <item>
+        <shape><gradient android:type="radial" android:gradientRadius="560dp" android:centerX="0.8" android:centerY="1.0"
+            android:startColor="#4814B8A6" android:endColor="#0014B8A6" /></shape>
+    </item>
+</layer-list>

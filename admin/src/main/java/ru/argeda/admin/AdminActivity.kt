@@ -23,7 +23,7 @@ class AdminActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.statusBarColor = Color.parseColor("#7C3AED")
+        window.statusBarColor = Color.parseColor("#0A3D5C")
         // Панель лежит внутри приложения (server/www/panel), сервер — по адресу api_url (Google Apps Script или Beget).
         val api = getString(R.string.api_url).trim()
         val url = "file:///android_asset/panel/index.html?api=" + java.net.URLEncoder.encode(api, "UTF-8")
