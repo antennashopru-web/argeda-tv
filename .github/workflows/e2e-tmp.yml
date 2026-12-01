@@ -1,0 +1,12 @@
+name: E2E сервера (временно)
+on:
+  push:
+    branches: ['claude/project-thread-ec23lk']
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: node server/test/e2e-live.mjs
