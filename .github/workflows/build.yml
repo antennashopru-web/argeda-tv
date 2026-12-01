@@ -57,6 +57,16 @@ jobs:
             ./gradlew --no-daemon $V assembleDebug
           fi
 
+      - name: Проверка сервера аккаунтов
+        continue-on-error: true
+        run: |
+          U=$(sed -n 's#.*name="acct_url"[^>]*>\([^<]*\)<.*#\1#p' app/src/main/res/values/account.xml)
+          [ -n "$U" ] || { echo "Адрес сервера не задан"; exit 0; }
+          K=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          R=$(curl -sL -m 60 -H 'Content-Type: text/plain' --data "{\"key\":\"$K\",\"model\":\"ci\",\"ver\":\"ci\"}" "$U?a=hello" | head -c 600)
+          echo "Ответ: $R"
+          echo "$R" | grep -q '"auth"' || { echo "::warning::Сервер не отвечает JSON (возможно, доступ не «Все»)"; exit 1; }
+
       - uses: actions/upload-artifact@v4
         with:
           name: argeda-tv-apk
