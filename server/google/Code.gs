@@ -199,7 +199,13 @@ function clientLogout(db, b) {
 
 // ---------- Диспетчер ----------
 
-function adminToken() { return sha256(ADMIN_HASH + ':token'); }
+// Токен входа диспетчера: из пароля и случайного секрета, который хранится только в свойствах скрипта
+// (создаётся сам при первом входе). Код открыт на GitHub, поэтому по одному коду токен посчитать нельзя.
+function adminToken() {
+  var props = PropertiesService.getScriptProperties(), sec = props.getProperty('ADMIN_SECRET');
+  if (!sec) { sec = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('ADMIN_SECRET', sec); }
+  return sha256(ADMIN_HASH + ':' + sec);
+}
 function requireAdmin(b) { if (String(b.token || '') !== adminToken()) fail('login', 401); }
 
 function adminLogin(b) {

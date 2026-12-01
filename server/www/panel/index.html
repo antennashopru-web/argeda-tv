@@ -96,6 +96,30 @@
   @media (max-width: 420px) { .stats4 { grid-template-columns: repeat(2, 1fr); } }
   .edbar { position: sticky; bottom: -40px; margin: 0 -16px -40px; padding: 12px 16px 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
     background: rgba(6,32,58,.92); border-top: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  /* Крупные кнопки и простые экраны (2026-12-01) */
+  button.big { width: 100%; min-height: 58px; font-size: 19px; border-radius: 16px; }
+  .banner { border-radius: 18px; padding: 16px; margin: 14px 0 10px; border: 1px solid var(--line); background: var(--panel); }
+  .banner b { display: block; font-size: 21px; } .banner .small { margin-top: 2px; }
+  .banner.ok { background: rgba(52,211,153,.14); border-color: rgba(52,211,153,.5); } .banner.ok b { color: var(--ok); }
+  .banner.warn { background: rgba(251,191,36,.12); border-color: rgba(251,191,36,.5); } .banner.warn b { color: var(--warn); }
+  .banner.bad { background: rgba(251,113,133,.12); border-color: rgba(251,113,133,.5); } .banner.bad b { color: var(--bad); }
+  .step { font-size: 15px; font-weight: 600; margin: 18px 0 8px; color: var(--text); } .step i { font-style: normal; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--grad); margin-right: 8px; font-size: 14px; }
+  .opts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .opts button { min-height: 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 17px; border-radius: 14px; }
+  .opts button .small { font-size: 13px; }
+  .opts button.on { background: var(--grad); border-color: transparent; color: #fff; box-shadow: 0 6px 20px rgba(124,58,237,.45); } .opts button.on .small { color: #EDE9FE; }
+  .opts button.wide { grid-column: 1 / -1; min-height: 48px; }
+  .paste { display: flex; gap: 8px; } .paste input { flex: 1; } .paste button { flex: none; }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; margin: 8px 0; }
+  details > summary { list-style: none; padding: 15px 16px; font-size: 17px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 10px; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::after { content: '›'; margin-left: auto; font-size: 24px; color: var(--muted); transition: transform .15s; }
+  details[open] > summary::after { transform: rotate(90deg); }
+  details > div { padding: 0 16px 16px; }
+  .creds { font-size: 22px; line-height: 1.6; padding: 14px 16px; border-radius: 16px; background: rgba(3,20,40,.4); border: 1px solid var(--line); margin: 12px 0; }
+  .creds b { color: var(--cyan); letter-spacing: .5px; }
+  .done { text-align: center; padding: 10px 0 0; } .done .ic { font-size: 60px; line-height: 1; }
+  a.link { color: var(--cyan); cursor: pointer; text-decoration: underline; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -119,7 +143,8 @@
   </nav>
   <main>
     <section id="tab-devices">
-      <div style="display:flex;gap:8px"><input id="q" placeholder="Логин, имя или телефон" inputmode="search"><button class="primary" style="flex:none" onclick="newUser()">+ Клиент</button></div>
+      <button class="primary big" onclick="connectNew()">＋ Подключить клиента</button>
+      <input id="q" placeholder="🔍  Найти: логин, имя или телефон" inputmode="search" style="margin-top:12px">
       <div class="stats"><div class="card c1"><div class="small">Всего</div><div class="stat" id="stAll">0</div></div><div class="card c2"><div class="small">В сети</div><div class="stat" id="stOn">0</div></div><div class="card c3"><div class="small">Скоро конец</div><div class="stat" id="stSoon">0</div></div></div>
       <div class="chips" id="filters"></div>
       <div id="list"></div>
@@ -224,7 +249,7 @@ const fmtDate = (t) => t ? new Date(t).toLocaleDateString('ru-RU', { day: 'numer
 const fmtShort = (t) => t ? new Date(t).toLocaleDateString('ru-RU') : '—';
 const fmtCode = (c) => c ? String(c).replace(/^(\d{3})(\d{3})$/, '$1 $2') : '…';
 function ago(t) {
-  if (!t) return 'ещё не выходила на связь';
+  if (!t) return 'ТВ ещё не на связи';
   const m = Math.round((now() - t) / 6e4);
   if (m < 2) return 'в сети';
   if (m < 60) return m + ' мин назад';
@@ -283,7 +308,7 @@ function renderList() {
       <div class="main"><div class="name">${esc(ctl.name || d.login)} <span class="small">${esc(d.login)}</span></div>
       <div class="small">${ctl.paidUntil ? 'до ' + fmtDate(ctl.paidUntil) + ' · ' : ''}${ago(d.seen)}${d.selfReg ? ' · сам зарегистрировался' : ''}</div></div>
       <span class="badge ${st.cls}">${st.text}</span></div>`;
-  }).join('') : '<div class="center small">Пока пусто. Клиенты появятся здесь, когда зарегистрируются в ARGEDA TV 2, или создайте клиента кнопкой «+ Клиент».</div>';
+  }).join('') : '<div class="center small">Пока пусто. Клиенты появятся здесь, когда зарегистрируются в ARGEDA TV 2, или нажмите «Подключить клиента».</div>';
 }
 $('list').onclick = (e) => { const el = e.target.closest('[data-id]'); if (el) openDevice(+el.dataset.id); };
 
@@ -297,75 +322,88 @@ function closeSheet(force) {
   $('sheet').classList.remove('open'); openId = null;
 }
 
+// ---- карточка клиента: сверху состояние и главное действие, остальное — в раскрывающихся разделах ----
+function banner(d) {
+  const ctl = d.ctl || {}, st = state(d), bill = ctl.bill !== false;
+  if (!ctl.playlist) return { cls: 'warn', t: 'Не подключён', s: 'Нет плейлиста: на ТВ экран «Ожидайте подключения». Нажмите «Подключить».' };
+  if (st.key === 'susp') return { cls: 'bad', t: 'Приостановлен', s: 'На ТВ экран приостановки.' };
+  if (st.key === 'pay') return { cls: 'bad', t: 'Экран оплаты', s: 'На ТВ показан QR-код для оплаты.' };
+  if (!bill) return { cls: 'ok', t: 'Работает бесплатно', s: 'Без срока оплаты.' };
+  if (!ctl.paidUntil) return { cls: 'warn', t: 'Работает, срок не задан', s: 'Нажмите срок ниже, чтобы отметить оплату.' };
+  if (st.key === 'late') return { cls: st.cls, t: st.text, s: 'Срок закончился ' + fmtDate(ctl.paidUntil) + '. Клиент оплатил — нажмите срок ниже.' };
+  return { cls: st.cls === 'warn' ? 'warn' : 'ok', t: st.key === 'soon' ? st.text : 'Работает', s: 'Оплачено до ' + fmtDate(ctl.paidUntil) + (ctl.plan ? ' (' + esc(ctl.plan) + ')' : '') };
+}
+
 function renderDevice() {
   const d = devices[openId];
   if (!d) { closeSheet(); return; }
-  const ctl = d.ctl || {}, pl = ctl.playlist || {}, st = state(d);
+  const keep = new Set([...document.querySelectorAll('#sheetBody details[open]')].map((x) => x.id));
+  const ctl = d.ctl || {}, pl = ctl.playlist || {}, bn = banner(d);
   const bill = ctl.bill !== false;
   const myBoxes = boxes.filter((b) => b.user_id === d.id);
   const prices = { 1: settings.p1, 2: settings.p2, 3: settings.p3, 12: settings.p12 };
   const hist = payments.filter((p) => p.user_id === d.id);
+  const pk = pl.pkg && packs.find((k) => k.id === pl.pkg);
   $('sheetBody').innerHTML = `
-    <div style="display:flex;align-items:center;gap:12px"><span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${d.seen && now() - d.seen < 3 * 6e4 ? 'on' : ''}"></span></span><div style="flex:1;min-width:0"><b style="font-size:20px">${esc(ctl.name || d.login)}</b><div class="small">${esc(d.login)}</div></div><span class="badge ${st.cls}">${st.text}</span><button onclick="closeSheet()">✕</button></div>
-    <div class="small" style="margin-top:8px">${d.selfReg ? 'Зарегистрировался сам' : 'Создан вами'} ${fmtShort(d.created)} · ${ago(d.seen)}</div>
+    <div style="display:flex;align-items:center;gap:12px"><span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${d.seen && now() - d.seen < 3 * 6e4 ? 'on' : ''}"></span></span><div style="flex:1;min-width:0"><b style="font-size:20px">${esc(ctl.name || d.login)}</b><div class="small">логин: ${esc(d.login)} · ${ago(d.seen)}</div></div><button onclick="closeSheet()">✕</button></div>
+    <div class="banner ${bn.cls}"><b>${bn.t}</b><div class="small">${bn.s}</div></div>
 
-    <h3>Клиент</h3>
-    <div class="card">
-      <label>Имя</label><input id="d-name" value="${esc(ctl.name)}" placeholder="Иван Петров">
-      <div class="row">
-        <div><label>Телефон</label><input id="d-phone" value="${esc(d.phone)}" inputmode="tel"></div>
-        <div><label>Заметка (адрес)</label><input id="d-note" value="${esc(d.note)}"></div>
-      </div>
-      <div class="row" style="margin-top:10px"><button onclick="saveAbon()">Сохранить</button><button onclick="newPassword()">Новый пароль</button></div>
-    </div>
+    ${!ctl.playlist ? `<button class="primary big" onclick="connectExisting()">Подключить</button>` : `
+    <div class="step">Клиент оплатил? Нажмите срок:</div>
+    <div class="opts">${PLANS.map(([m, t]) => `<button onclick="extend(${m})">+ ${t}<span class="small">${prices[m] ? prices[m] + ' ₽' : 'цена не задана'}</span></button>`).join('')}</div>
+    <div class="small" style="margin:8px 2px 4px">Срок добавится к текущей дате окончания. ТВ включится в течение минуты.</div>`}
 
-    <h3>Приставки клиента</h3>
-    <div class="card">${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div></td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке.</span>'}</div>
-
-    <h3>Плейлист</h3>
-    <div class="card">
+    <details id="x-pl"><summary>📺 Плейлист${ctl.playlist ? ' · ' + esc(pk ? pk.name : 'все каналы') : ''}</summary><div>
       <div class="row">
         <div><label>Тип</label><select id="d-type"><option value="m3u">Ссылка M3U</option><option value="xtream" ${pl.type === 'xtream' ? 'selected' : ''}>Xtream Codes</option></select></div>
         <div><label>Название на ТВ</label><input id="d-plname" value="${esc(pl.name)}" placeholder="ARGEDA TV"></div>
       </div>
-      <div id="d-m3u"><label>Ссылка на плейлист</label><input id="d-url" value="${esc(pl.url)}" placeholder="http://…/playlist.m3u8" inputmode="url"></div>
+      <div id="d-m3u"><label>Ссылка на плейлист</label><div class="paste"><input id="d-url" value="${esc(pl.url)}" placeholder="http://…/playlist.m3u8" inputmode="url" autocapitalize="none"><button onclick="pasteTo('d-url')">Вставить</button></div></div>
       <div id="d-xt" class="row">
-        <div><label>Сервер</label><input id="d-server" value="${esc(pl.server)}" inputmode="url"></div>
-        <div><label>Логин</label><input id="d-user" value="${esc(pl.user)}"></div>
-        <div><label>Пароль</label><input id="d-pass" value="${esc(pl.pass)}"></div>
+        <div><label>Сервер</label><input id="d-server" value="${esc(pl.server)}" inputmode="url" autocapitalize="none"></div>
+        <div><label>Логин</label><input id="d-user" value="${esc(pl.user)}" autocapitalize="none"></div>
+        <div><label>Пароль</label><input id="d-pass" value="${esc(pl.pass)}" autocapitalize="none"></div>
       </div>
       <label>Пакет каналов</label><select id="d-pkg"><option value="0">Все каналы плейлиста</option>${packs.map((k) => `<option value="${k.id}" ${pl.pkg === k.id ? 'selected' : ''}>${esc(k.name)} (${k.count})</option>`).join('')}</select>
-      <label>Телепрограмма EPG (необязательно)</label><input id="d-epg" value="${esc(pl.epg)}" inputmode="url">
-      <div class="row" style="margin-top:10px"><button class="primary" onclick="savePlaylist()">Отправить на ТВ</button>${ctl.playlist ? '<button class="danger" onclick="removePlaylist()">Убрать плейлист</button>' : ''}</div>
-    </div>
+      <label>Телепрограмма EPG (необязательно)</label><input id="d-epg" value="${esc(pl.epg)}" inputmode="url" autocapitalize="none">
+      <div class="row" style="margin-top:12px"><button class="primary" onclick="savePlaylist()">Отправить на ТВ</button>${ctl.playlist ? '<button class="danger" onclick="removePlaylist()">Убрать плейлист</button>' : ''}</div>
+    </div></details>
 
-    <h3>Оплата</h3>
-    <div class="card">
-      <div>Оплачено до: <b>${fmtDate(ctl.paidUntil)}</b>${ctl.plan ? ' <span class="small">(' + esc(ctl.plan) + ')</span>' : ''}</div>
-      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" style="width:auto" ${bill ? '' : 'checked'} onchange="setBill(!this.checked)"> Бесплатно, без срока оплаты</label>
-      <div class="small" style="margin:8px 0">Клиент оплатил — нажмите срок. Срок добавится к текущей дате окончания, ТВ включится в течение минуты.</div>
-      <div class="grid4">${PLANS.map(([m, t]) => `<button class="pay" onclick="extend(${m})"><span class="small">+${t}</span><b>${prices[m] ? prices[m] + ' ₽' : '—'}</b></button>`).join('')}</div>
-      <div class="row" style="margin-top:10px">
+    <details id="x-who"><summary>👤 Имя, телефон, пароль</summary><div>
+      <label>Имя</label><input id="d-name" value="${esc(ctl.name)}" placeholder="Иван Петров">
+      <label>Телефон</label><input id="d-phone" value="${esc(d.phone)}" inputmode="tel">
+      <label>Заметка (адрес)</label><input id="d-note" value="${esc(d.note)}">
+      <div class="row" style="margin-top:12px"><button class="primary" onclick="saveAbon()">Сохранить</button><button onclick="newPassword()">Новый пароль</button></div>
+      <div class="small" style="margin-top:6px">Старый пароль не виден. «Новый пароль» придумает 4 цифры и предложит отправить их клиенту.</div>
+    </div></details>
+
+    <details id="x-box"><summary>📦 Приставки · ${myBoxes.length}</summary><div>
+      ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div></td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
+    </div></details>
+
+    <details id="x-pay"><summary>💳 Оплата: дата, сумма, бесплатно</summary><div>
+      <div>Оплачено до: <b>${fmtDate(ctl.paidUntil)}</b></div>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:16px"><input type="checkbox" style="width:22px;height:22px" ${bill ? '' : 'checked'} onchange="setBill(!this.checked)"> Бесплатно, без срока оплаты</label>
+      <div class="row" style="margin-top:6px">
+        <div><label>Поставить дату вручную</label><input id="d-until" type="date" value="${ctl.paidUntil ? new Date(ctl.paidUntil + 3 * 36e5).toISOString().slice(0, 10) : ''}"></div>
         <div><label>Сумма в QR для этого клиента, ₽</label><input id="d-price" type="number" inputmode="numeric" value="${ctl.price ?? ''}" placeholder="${settings.p1 || ''}"></div>
-        <div><label>Или поставить дату вручную</label><input id="d-until" type="date" value="${ctl.paidUntil ? new Date(ctl.paidUntil).toISOString().slice(0, 10) : ''}"></div>
       </div>
-      <div class="row" style="margin-top:10px"><button onclick="savePrice()">Сохранить сумму и дату</button></div>
-    </div>
+      <div style="margin-top:12px"><button onclick="savePrice()">Сохранить дату и сумму</button></div>
+      ${hist.length ? `<h3>История оплат</h3><table>${hist.map((p) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td><td class="small">до ${fmtShort(p.until)}</td></tr>`).join('')}</table>` : ''}
+    </div></details>
 
-    <h3>Управление</h3>
-    <div class="card">
-      <label>Сообщение на экране оплаты/блокировки (необязательно)</label>
+    <details id="x-ctl"><summary>⛔ Отключить или удалить</summary><div>
+      <label>Сообщение на экране (необязательно)</label>
       <input id="d-msg" value="${esc(ctl.msg)}" placeholder="Например: долг за ноябрь 300 ₽">
       <div class="row" style="margin-top:10px">
-        ${ctl.status === 'pay' ? '<button onclick="setStatus(\'active\')">Убрать экран оплаты</button>' : '<button onclick="setStatus(\'pay\')">Отправить на «Оплатите по QR»</button>'}
-        ${ctl.status === 'suspended' ? '<button onclick="setStatus(\'active\')">Возобновить</button>' : '<button onclick="setStatus(\'suspended\')">Приостановить</button>'}
+        ${ctl.status === 'pay' ? '<button onclick="setStatus(\'active\')">Убрать экран оплаты</button>' : '<button onclick="setStatus(\'pay\')">Показать «Оплатите по QR»</button>'}
+        ${ctl.status === 'suspended' ? '<button onclick="setStatus(\'active\')">Включить снова</button>' : '<button onclick="setStatus(\'suspended\')">Приостановить</button>'}
       </div>
-      <div class="row" style="margin-top:10px"><button class="danger" onclick="removeDevice()">Удалить клиента</button></div>
+      <div style="margin-top:14px"><button class="danger" onclick="removeDevice()">Удалить клиента</button></div>
       <div class="small" style="margin-top:6px">Удаление стирает аккаунт: на его приставках снова будет экран входа. История оплат сохранится.</div>
-    </div>
-
-    ${hist.length ? `<h3>История оплат</h3><div class="card"><table>${hist.map((p) => `<tr><td>${fmtShort(p.at)}</td><td>${esc(p.plan)}</td><td>${p.amount ? p.amount + ' ₽' : ''}</td><td class="small">до ${fmtShort(p.until)}</td></tr>`).join('')}</table></div>` : ''}
+    </div></details>
   `;
+  keep.forEach((id) => { const x = $(id); if (x) x.open = true; });
   const sw = () => { const x = $('d-type').value === 'xtream'; $('d-m3u').classList.toggle('hide', x); $('d-xt').classList.toggle('hide', !x); };
   $('d-type').onchange = sw; sw();
 }
@@ -375,31 +413,113 @@ async function change(set, msg) {
   try { await api('save', { id: openId, set }); toast(msg); await refresh(true); } catch (e) { fail(e); }
 }
 
+/** Вставить ссылку из буфера обмена (в приложении — через Android, в браузере — если разрешено). */
+window.pasteTo = async (id) => {
+  let t = '';
+  try { if (window.ArgedaApp && ArgedaApp.paste) t = ArgedaApp.paste(); } catch (e) { /* старое приложение */ }
+  if (!t) { try { t = await navigator.clipboard.readText(); } catch (e) { /* нет доступа */ } }
+  t = String(t || '').trim();
+  if (!t) { $(id).focus(); return toast('Нажмите на поле и удерживайте → «Вставить»'); }
+  $(id).value = t;
+};
+/** Отправить текст клиенту (WhatsApp, Telegram, SMS…) или скопировать. */
+window.shareText = async (text) => {
+  try { if (window.ArgedaApp && ArgedaApp.share) { ArgedaApp.share(text); return; } } catch (e) { /* старое приложение */ }
+  try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { return; }
+  try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch (e) { prompt('Скопируйте:', text); }
+};
+const credsText = (login, pass) => `ARGEDA TV\nЛогин: ${login}\nПароль: ${pass}\nВведите их в приложении ARGEDA TV 2 на телевизоре.`;
+const newPin = () => String(Math.floor(1000 + Math.random() * 9000));
+
 window.closeSheet = closeSheet;
 window.saveAbon = () => change({ name: $('d-name').value.trim(), phone: $('d-phone').value.trim(), note: $('d-note').value.trim() }, 'Сохранено');
-window.newPassword = () => { const p = prompt('Новый пароль для ' + devices[openId].login + ' (не меньше 4 символов):'); if (p) change({ password: p }, 'Пароль изменён. Сообщите его клиенту'); };
+window.newPassword = async () => {
+  const d = devices[openId], p = newPin();
+  if (!confirm('Придумать новый пароль для ' + d.login + '? Старый перестанет подходить (на приставках, где клиент уже вошёл, всё продолжит работать).')) return;
+  try { await api('save', { id: openId, set: { password: p } }); } catch (e) { return fail(e); }
+  showDone(d.login, p, 'Новый пароль готов');
+};
 window.unbind = async (box) => { if (!confirm('Выйти из аккаунта на этой приставке?')) return; try { await api('unbind', { device: box }); toast('Готово, на приставке экран входа'); await refresh(true); } catch (e) { fail(e); } };
-window.newUser = () => {
+
+// ---- «Подключить клиента»: один экран — логин, плейлист, срок, готово ----
+let cx = null; // { id (если клиент уже есть), months }
+function connectForm(d) {
+  const ctl = (d && d.ctl) || {};
+  cx = { id: d ? d.id : 0, months: 1, xt: false };
+  openId = null;
+  const prices = { 1: settings.p1, 2: settings.p2, 3: settings.p3, 12: settings.p12 };
   $('sheetBody').innerHTML = `
-    <div style="display:flex;align-items:center;gap:8px"><b style="font-size:20px;flex:1">Новый клиент</b><button onclick="closeSheet()">✕</button></div>
-    <div class="card">
-      <label>Логин (латиница, цифры или номер телефона)</label><input id="n-login" autocapitalize="none" autocomplete="off">
-      <label>Пароль</label><input id="n-pass" value="${Math.floor(1000 + Math.random() * 9000)}" autocomplete="off">
-      <label>Имя</label><input id="n-name">
-      <label>Телефон</label><input id="n-phone" inputmode="tel">
-      <div style="margin-top:12px"><button class="primary" onclick="createUser()">Создать</button></div>
-      <div class="small" style="margin-top:8px">Сообщите клиенту логин и пароль: он введёт их в ARGEDA TV 2.</div>
-    </div>`;
-  openId = null; $('sheet').classList.add('open');
-};
-window.createUser = async () => {
-  const login = $('n-login').value.trim(), pass = $('n-pass').value.trim();
+    <div style="display:flex;align-items:center;gap:8px"><b style="font-size:21px;flex:1">${d ? 'Подключить ' + esc(ctl.name || d.login) : 'Подключить клиента'}</b><button onclick="closeSheet()">✕</button></div>
+
+    <div class="step"><i>1</i>Логин и пароль клиента</div>
+    ${d ? `<div class="card" style="margin:0">Логин: <b>${esc(d.login)}</b><div class="small">Пароль клиент уже знает — он сам его придумал.</div></div>` : `
+    <div class="row">
+      <div><label>Логин (латиница или номер телефона)</label><input id="c-login" autocapitalize="none" autocomplete="off" placeholder="ivan"></div>
+      <div><label>Пароль</label><input id="c-pass" value="${newPin()}" autocomplete="off" inputmode="numeric"></div>
+    </div>
+    <label>Имя (необязательно)</label><input id="c-name" placeholder="Иван, Лесная 5">`}
+
+    <div class="step"><i>2</i>Плейлист</div>
+    <div id="c-m3u"><div class="paste"><input id="c-url" placeholder="Вставьте ссылку на плейлист" inputmode="url" autocapitalize="none" autocomplete="off"><button onclick="pasteTo('c-url')">Вставить</button></div>
+      <div style="margin-top:6px"><a class="link" onclick="cxXtream(true)">У меня Xtream: сервер, логин, пароль</a></div></div>
+    <div id="c-xt" class="hide"><div class="row">
+      <div><label>Сервер</label><input id="c-server" inputmode="url" autocapitalize="none" placeholder="http://…:8080"></div>
+      <div><label>Логин</label><input id="c-user" autocapitalize="none"></div>
+      <div><label>Пароль</label><input id="c-xpass" autocapitalize="none"></div></div>
+      <div style="margin-top:6px"><a class="link" onclick="cxXtream(false)">Нет, у меня ссылка</a></div></div>
+    ${packs.length ? `<label>Каналы</label><select id="c-pkg"><option value="0">Все каналы плейлиста</option>${packs.map((k) => `<option value="${k.id}">${esc(k.name)} (${k.count})</option>`).join('')}</select>` : ''}
+
+    <div class="step"><i>3</i>Срок</div>
+    <div class="opts" id="c-term">${PLANS.map(([m, t]) => `<button data-m="${m}" class="${m === 1 ? 'on' : ''}">${t}<span class="small">${prices[m] ? prices[m] + ' ₽' : ''}</span></button>`).join('')}<button data-m="0" class="wide">Бесплатно, без срока</button></div>
+
+    <div style="margin-top:22px"><button class="primary big" id="c-go" onclick="connectGo()">Подключить</button></div>
+    <div class="small" style="margin-top:8px;text-align:center">ТВ включится в течение минуты.</div>`;
+  $('c-term').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; cx.months = +b.dataset.m; $('c-term').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };
+  $('sheet').classList.add('open');
+  $('sheet').firstElementChild.scrollTop = 0;
+}
+window.cxXtream = (on) => { cx.xt = on; $('c-m3u').classList.toggle('hide', on); $('c-xt').classList.toggle('hide', !on); };
+window.connectNew = () => connectForm(null);
+window.connectExisting = () => connectForm(devices[openId]);
+window.connectGo = async () => {
+  const btn = $('c-go'), d = cx.id ? devices[cx.id] : null;
+  const pl = { type: cx.xt ? 'xtream' : 'm3u', pkg: $('c-pkg') ? +$('c-pkg').value || 0 : 0 };
+  if (cx.xt) { pl.server = $('c-server').value.trim(); pl.user = $('c-user').value.trim(); pl.pass = $('c-xpass').value.trim(); if (!pl.server || !pl.user) return toast('Укажите сервер и логин Xtream'); }
+  else { pl.url = $('c-url').value.trim(); if (!/^https?:\/\/\S+$/i.test(pl.url)) return toast('Вставьте ссылку на плейлист (начинается с http)'); }
+  let login = d ? d.login : $('c-login').value.trim().toLowerCase(), pass = d ? '' : $('c-pass').value.trim();
+  if (!d) {
+    if (!/^[a-z0-9._-]{3,40}$/.test(login) && !/^\+?\d{6,15}$/.test(login)) return toast('Логин: от 3 латинских букв или цифр, без пробелов');
+    if (pass.length < 4) return toast('Пароль — не меньше 4 символов');
+  }
+  btn.disabled = true;
+  const step = (t) => { btn.textContent = t; };
   try {
-    const r = await api('create', { login, password: pass, name: $('n-name').value.trim(), phone: $('n-phone').value.trim() });
-    toast('Клиент создан: ' + r.user.login + ' / ' + pass);
-    await refresh(); openDevice(r.user.id);
-  } catch (e) { fail(e); }
+    let id = cx.id;
+    if (!id) { step('Создаю клиента…'); id = (await api('create', { login, password: pass, name: $('c-name').value.trim() })).user.id; cx.id = id; }
+    step('Отправляю плейлист…');
+    await api('save', { id, set: { playlist: pl, status: 'active', bill: cx.months > 0 } });
+    if (cx.months) { step('Отмечаю оплату…'); await api('extend', { id, months: cx.months }); }
+    await refresh();
+    showDone(login, pass, 'Клиент подключён', id);
+  } catch (e) {
+    fail(e); btn.disabled = false; step('Подключить');
+    // Клиент уже создан, а плейлист не ушёл — дальше подключаем как существующего.
+    if (cx.id && !d) { await refresh().catch(() => {}); if (devices[cx.id]) { const m = cx.months; connectForm(devices[cx.id]); cx.months = m; } }
+  }
 };
+function showDone(login, pass, title, id) {
+  openId = null;
+  const d = id && devices[id], until = d && d.ctl && d.ctl.paidUntil;
+  $('sheetBody').innerHTML = `
+    <div style="display:flex;justify-content:flex-end"><button onclick="closeSheet()">✕</button></div>
+    <div class="done"><div class="ic">✅</div><b style="font-size:23px">${title}</b>
+    <div class="small" style="margin-top:4px">${until ? 'Оплачено до ' + fmtDate(until) + '<br>' : ''}${pass ? 'Отправьте клиенту логин и пароль.' : 'Клиент входит со своим логином и паролем.'}</div></div>
+    <div class="creds">Логин: <b>${esc(login)}</b>${pass ? `<br>Пароль: <b>${esc(pass)}</b>` : ''}</div>
+    ${pass ? `<button class="primary big" id="sendCreds">Отправить клиенту</button>` : ''}
+    <div style="margin-top:10px"><button class="big" onclick="closeSheet()">Готово</button></div>`;
+  if (pass) $('sendCreds').onclick = () => shareText(credsText(login, pass));
+  $('sheet').classList.add('open');
+}
 window.savePlaylist = () => {
   const type = $('d-type').value;
   const pl = { type, name: $('d-plname').value.trim(), epg: $('d-epg').value.trim(), pkg: +$('d-pkg').value || 0 };
@@ -421,7 +541,7 @@ window.extend = async (months) => {
 window.savePrice = () => {
   const set = { price: $('d-price').value === '' ? null : +$('d-price').value };
   const u = $('d-until').value;
-  if (u) set.paidUntil = new Date(u + 'T23:59:00').getTime();
+  if (u) set.paidUntil = new Date(u + 'T23:59:00+03:00').getTime();
   change(set, 'Сохранено');
 };
 window.removeDevice = async () => {

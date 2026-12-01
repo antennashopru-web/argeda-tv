@@ -1,11 +1,11 @@
 // Проверка живого сервера аккаунтов: всё, что делает ARGEDA Админ, по шагам. Тестовый клиент и пакет удаляются в конце.
-import { createHash, randomBytes } from 'node:crypto';
+// Нужен токен диспетчера: ADMIN_TOKEN=… node server/test/e2e-live.mjs (токен — из ответа admin_login).
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const xml = readFileSync('admin/src/main/res/values/strings.xml', 'utf8');
 const U = xml.match(/name="api_url"[^>]*>([^<]+)</)[1].trim();
-const code = readFileSync('server/google/Code.gs', 'utf8');
-const HASH = code.match(/ADMIN_HASH = '([0-9a-f]+)'/)[1];
-const token = process.env.ADMIN_TOKEN || createHash('sha256').update(HASH + ':token').digest('hex');
+const token = process.env.ADMIN_TOKEN;
+if (!token) { console.log('Задайте ADMIN_TOKEN'); process.exit(1); }
 const out = [];
 async function call(a, body) {
   const r = await fetch(U + '?a=' + a, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body || {}), redirect: 'follow' });
