@@ -55,3 +55,8 @@ kotlin {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
+
+dependencies {
+    // FileProvider — отдать скачанное обновление установщику Android.
+    implementation 'androidx.core:core:1.13.1'
+}

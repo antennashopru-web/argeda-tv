@@ -152,6 +152,11 @@
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
       </div>
       <button class="primary" id="saveSettings">Сохранить настройки</button>
+      <div class="card hide" id="appCard" style="margin-top:18px">
+        <b>Приложение «ARGEDA Админ»</b>
+        <div class="small" id="appVer" style="margin:4px 0 10px"></div>
+        <button id="checkUpdate">Проверить обновления</button>
+      </div>
     </section>
   </main>
 </div>
@@ -413,6 +418,13 @@ $('saveSettings').onclick = async () => {
   s.noSignup = $('s-noSignup').checked;
   try { const r = await api('settings', { settings: s }); settings = r.settings; toast('Настройки сохранены'); renderList(); } catch (e) { fail(e); }
 };
+
+// ---- обновление приложения (кнопка видна только внутри «ARGEDA Админ») ----
+if (window.ArgedaApp) {
+  $('appCard').classList.remove('hide');
+  try { $('appVer').textContent = 'Версия ' + window.ArgedaApp.version(); } catch (e) { /* старое приложение */ }
+  $('checkUpdate').onclick = () => window.ArgedaApp.checkUpdate();
+}
 
 // ---- вкладки ----
 document.querySelector('nav').onclick = (e) => {
