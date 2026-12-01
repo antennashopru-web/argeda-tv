@@ -109,6 +109,13 @@ internal object Account {
 
     fun paidUntil(): Long = ctl().optLong("paidUntil", 0)
 
+    /** Номер пакета каналов от диспетчера, 0 — показывать весь плейлист. */
+    fun packId(c: Context): Int {
+        init(c)
+        if (!loggedIn(c)) return 0
+        return ctl().optJSONObject("playlist")?.optInt("pkg", 0) ?: 0
+    }
+
     fun mode(c: Context): Mode {
         if (!enabled(c)) return Mode.OFF
         if (!loggedIn(c)) return Mode.LOGIN
@@ -303,6 +310,7 @@ internal object Account {
             }
         }
         p.edit().remove("login").remove("ctl").remove("plSig").apply()
+        Pack.save(a, null, "")
         dismiss(block)
         block = null
         Playback.get(a).stop()
@@ -345,7 +353,23 @@ internal object Account {
         if (!loggedIn(app)) return
         val r = call("hello", JSONObject())
         save(r)
+        syncPack()
         H.post { apply(true) }
+    }
+
+    /** Скачать пакет каналов, если диспетчер его выбрал или изменил. Не вышло — попробуем при следующей связи. */
+    private fun syncPack() {
+        val pl = ctl().optJSONObject("playlist")
+        val id = pl?.optInt("pkg", 0) ?: 0
+        val want = if (id > 0) id.toString() + ":" + pl!!.optLong("pkgV") else ""
+        if (want == Pack.version(app)) return
+        try {
+            if (id > 0) Pack.save(app, call("pack", JSONObject()).optJSONObject("pack"), want)
+            else Pack.save(app, null, "")
+            // Плейлист перечитается с новым пакетом.
+            p.edit().remove("plSig").apply()
+        } catch (_: Exception) {
+        }
     }
 
     // ---------- Применить ответ сервера ----------
@@ -408,7 +432,7 @@ internal object Account {
         st.putSource(s)
         p.edit().putString("plSig", sig).apply()
         st.load(true)
-        Ui.toast(a, "Оператор подключил плейлист «" + s.name + "»")
+        Ui.toast(a, if (old != null) "Оператор обновил список каналов" else "Оператор подключил плейлист «" + s.name + "»")
         if (a is MainActivity) a.accountChanged()
     }
 
