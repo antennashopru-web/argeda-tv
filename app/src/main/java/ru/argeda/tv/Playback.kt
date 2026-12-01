@@ -195,7 +195,43 @@ internal class Playback private constructor(private val app: Context) {
         }
     }
 
+    /** Пока идёт короткая реклама — канал, который включится после неё. */
+    var adNext: Channel? = null
+        private set
+    private val adEnd = Runnable { endAd() }
+
+    /** Сначала рекламный ролик (не дольше [AD_MAX]), потом канал c. */
+    fun playWithAd(c: Channel, adUrl: String) {
+        dropShift()
+        val ad = Channel()
+        ad.name = c.name
+        ad.group = "ARGEDA"
+        ad.url = adUrl
+        channel = ad
+        archStart = 0
+        archEnd = 0
+        archBase = 0
+        archTitle = ""
+        retries = 0
+        adNext = c
+        ui.removeCallbacks(adEnd)
+        ui.postDelayed(adEnd, AD_MAX)
+        start(false)
+    }
+
+    /** Реклама кончилась или её пропустили кнопкой OK — включаем канал. */
+    fun endAd() {
+        val n = adNext ?: return
+        play(n)
+    }
+
+    private fun clearAd() {
+        adNext = null
+        ui.removeCallbacks(adEnd)
+    }
+
     fun play(c: Channel) {
+        clearAd()
         dropShift()
         channel = c
         archStart = 0
@@ -207,6 +243,7 @@ internal class Playback private constructor(private val app: Context) {
     }
 
     fun playArchive(c: Channel, from: Long, progStart: Long, progEnd: Long, title: String?) {
+        clearAd()
         dropShift()
         channel = c
         archStart = maxOf(1L, progStart)
@@ -232,6 +269,7 @@ internal class Playback private constructor(private val app: Context) {
     }
 
     fun stop() {
+        clearAd()
         ui.removeCallbacks(retryRun)
         channel = null
         locked = false
@@ -334,7 +372,8 @@ internal class Playback private constructor(private val app: Context) {
                 error = ""
                 fatal = false
             } else if (state == Player.STATE_ENDED) {
-                if (shifted) channel?.let { play(it) } // запись паузы кончилась — снова эфир
+                if (adNext != null) ui.post { endAd() }
+                else if (shifted) channel?.let { play(it) } // запись паузы кончилась — снова эфир
                 else if (isArchive()) seekArchive(position()) // запись закончилась — идём дальше по времени
                 else if (channel?.url?.let { it.startsWith("file:") || it.startsWith("content:") } != true) ui.postDelayed(retryRun, 1500) // прямой эфир оборвался — переподключаемся
             }
@@ -364,6 +403,10 @@ internal class Playback private constructor(private val app: Context) {
     fun active(): Boolean = player != null && channel != null && player!!.playWhenReady
 
     private fun onError(e: PlaybackException) {
+        if (adNext != null) { // реклама не загрузилась — сразу канал
+            ui.post { endAd() }
+            return
+        }
         val p = player ?: return
         val ch = channel ?: return
         if (shifted) { // временная запись не читается — просто возвращаемся в эфир
@@ -397,6 +440,8 @@ internal class Playback private constructor(private val app: Context) {
 
     companion object {
         private const val PREF_BW = "bw"
+        /** Реклама дольше не идёт, даже если ролик длиннее или завис. */
+        const val AD_MAX = 6_000L
         const val LOCK_MSG = "Канал 18+ — нужен PIN-код"
         private var inst: Playback? = null
 

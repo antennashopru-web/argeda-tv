@@ -742,6 +742,7 @@ internal class Store private constructor(@JvmField val app: Context) {
         private const val MEDIA = "https://cdn.jsdelivr.net/gh/antennashopru-web/argeda-tv@main/media/"
         const val ARGEDA_VIDEO = MEDIA + "argeda.mp4"
         const val ARGEDA_LOGO = MEDIA + "argeda-logo.png"
+        const val ARGEDA_AD = MEDIA + "argeda-ad.mp4"
 
         /**
          * Телепрограмма для плейлистов, где её нет: бесплатная iptvx.one, ~4300 каналов (РФ, СНГ, Европа),
