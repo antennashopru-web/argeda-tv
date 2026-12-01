@@ -78,6 +78,15 @@ function db(): PDO {
         until BIGINT NOT NULL DEFAULT 0,
         INDEX (at), INDEX (user_id)
     ) CHARACTER SET utf8mb4");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS packs (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(60) NOT NULL DEFAULT '',
+        src TEXT NULL,
+        updated BIGINT NOT NULL DEFAULT 0,
+        count INT NOT NULL DEFAULT 0,
+        ncats INT NOT NULL DEFAULT 0,
+        cats MEDIUMTEXT NOT NULL
+    ) CHARACTER SET utf8mb4");
     $pdo->exec("CREATE TABLE IF NOT EXISTS settings (k VARCHAR(32) PRIMARY KEY, v TEXT NOT NULL) CHARACTER SET utf8mb4");
     return $pdo;
 }
@@ -120,7 +129,16 @@ function ctl(array $u): array {
     if ($u['price'] !== null) $c['price'] = (int) $u['price'];
     if ($u['playlist']) {
         $pl = json_decode($u['playlist'], true);
-        if (is_array($pl)) $c['playlist'] = $pl;
+        if (is_array($pl)) {
+            // Пакет каналов: приставке нужна только версия, каналы она скачивает отдельно (a=pack).
+            if (!empty($pl['pkg'])) {
+                $q = db()->prepare('SELECT updated FROM packs WHERE id = ?');
+                $q->execute([(int) $pl['pkg']]);
+                $v = $q->fetchColumn();
+                if ($v !== false) $pl['pkgV'] = (int) $v; else unset($pl['pkg']);
+            }
+            $c['playlist'] = $pl;
+        }
     }
     return $c;
 }
@@ -271,7 +289,94 @@ function listAll(): void {
     foreach ($devs as &$d) foreach (['id', 'user_id', 'created', 'seen'] as $k) $d[$k] = (int) $d[$k];
     $pays = db()->query('SELECT id, user_id, login, name, at, months, plan, amount, until FROM payments ORDER BY at DESC LIMIT 3000')->fetchAll();
     foreach ($pays as &$p) foreach (['id', 'user_id', 'at', 'months', 'amount', 'until'] as $k) $p[$k] = (int) $p[$k];
-    out(['users' => $users, 'devices' => $devs, 'payments' => $pays, 'settings' => (object) settings(), 'now' => nowMs()]);
+    out(['users' => $users, 'devices' => $devs, 'payments' => $pays, 'settings' => (object) settings(), 'packs' => packList(), 'now' => nowMs()]);
+}
+
+// ---------- Пакеты каналов (тот же протокол, что в google/Code.gs) ----------
+
+function packUsers(): array {
+    $used = [];
+    foreach (db()->query('SELECT playlist FROM users WHERE playlist IS NOT NULL') as $r) {
+        $pl = json_decode($r['playlist'], true);
+        if (is_array($pl) && !empty($pl['pkg'])) $used[(int) $pl['pkg']] = ($used[(int) $pl['pkg']] ?? 0) + 1;
+    }
+    return $used;
+}
+
+function packList(): array {
+    $used = packUsers();
+    $r = [];
+    foreach (db()->query('SELECT id, name, updated, count, ncats FROM packs ORDER BY name') as $p) {
+        $r[] = ['id' => (int) $p['id'], 'name' => $p['name'], 'updated' => (int) $p['updated'], 'count' => (int) $p['count'], 'cats' => (int) $p['ncats'], 'users' => $used[(int) $p['id']] ?? 0];
+    }
+    return $r;
+}
+
+function packRow(int $id): ?array {
+    $q = db()->prepare('SELECT * FROM packs WHERE id = ?');
+    $q->execute([$id]);
+    $p = $q->fetch();
+    if (!$p) return null;
+    return ['id' => (int) $p['id'], 'name' => $p['name'], 'src' => (string) $p['src'], 'updated' => (int) $p['updated'], 'cats' => json_decode($p['cats'], true) ?: []];
+}
+
+function packGet(): void {
+    $p = packRow((int) (body()['id'] ?? 0));
+    if (!$p) fail('Пакет не найден', 404);
+    out(['ok' => true, 'pack' => $p]);
+}
+
+function packSave(): void {
+    $b = body();
+    $name = str($b['name'] ?? '', 60);
+    if ($name === '') fail('Введите название пакета');
+    $cats = [];
+    $count = 0;
+    $seen = [];
+    foreach ((is_array($b['cats'] ?? null) ? $b['cats'] : []) as $c) {
+        $n = str($c['n'] ?? '', 60);
+        if ($n === '') continue;
+        $ch = [];
+        foreach ((is_array($c['ch'] ?? null) ? $c['ch'] : []) as $x) {
+            $v = str($x, 120);
+            $k = mb_strtolower($v);
+            if ($v !== '' && !isset($seen[$k])) { $seen[$k] = 1; $ch[] = $v; }
+        }
+        if ($ch) { $cats[] = ['n' => $n, 'ch' => $ch]; $count += count($ch); }
+    }
+    if (!$count) fail('В пакете нет каналов');
+    $id = (int) ($b['id'] ?? 0);
+    $json = json_encode($cats, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $t = nowMs();
+    if ($id) {
+        if (!packRow($id)) fail('Пакет не найден', 404);
+        db()->prepare('UPDATE packs SET name = ?, src = ?, updated = ?, count = ?, ncats = ?, cats = ? WHERE id = ?')
+            ->execute([$name, str($b['src'] ?? '', 2000), $t, $count, count($cats), $json, $id]);
+    } else {
+        db()->prepare('INSERT INTO packs (name, src, updated, count, ncats, cats) VALUES (?,?,?,?,?,?)')
+            ->execute([$name, str($b['src'] ?? '', 2000), $t, $count, count($cats), $json]);
+        $id = (int) db()->lastInsertId();
+    }
+    out(['ok' => true, 'pack' => packRow($id), 'packs' => packList()]);
+}
+
+function packDelete(): void {
+    $id = (int) (body()['id'] ?? 0);
+    $n = packUsers()[$id] ?? 0;
+    if ($n) fail('Пакет подключён у клиентов: ' . $n . '. Сначала выберите им другой пакет');
+    db()->prepare('DELETE FROM packs WHERE id = ?')->execute([$id]);
+    out(['ok' => true, 'packs' => packList()]);
+}
+
+/** Приставка скачивает свой пакет каналов, когда в hello поменялась его версия (pkgV). */
+function clientPack(): void {
+    $d = touchDevice();
+    $u = $d['user_id'] ? user((int) $d['user_id']) : null;
+    if (!$u) fail('login', 401);
+    $pl = $u['playlist'] ? json_decode($u['playlist'], true) : null;
+    $p = is_array($pl) && !empty($pl['pkg']) ? packRow((int) $pl['pkg']) : null;
+    if ($p) unset($p['src']);
+    out(['ok' => true, 'pack' => $p]);
 }
 
 function mustUser(int $id): array {
@@ -321,6 +426,13 @@ function save(): void {
             foreach (['name' => 80, 'url' => 2000, 'server' => 300, 'user' => 120, 'pass' => 120, 'epg' => 2000] as $k => $max) {
                 $v = str($pl[$k] ?? '', $max);
                 if ($v !== '') $clean[$k] = $v;
+            }
+            $pid = (int) ($pl['pkg'] ?? 0);
+            if ($pid) {
+                $q = db()->prepare('SELECT 1 FROM packs WHERE id = ?');
+                $q->execute([$pid]);
+                if (!$q->fetch()) fail('Пакет каналов не найден', 404);
+                $clean['pkg'] = $pid;
             }
             $sets[] = 'playlist = ?'; $vals[] = json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         }
@@ -402,6 +514,7 @@ try {
         case 'login': clientLogin(); break;
         case 'register': register(); break;
         case 'logout': clientLogout(); break;
+        case 'pack': clientPack(); break;
         case 'admin_login': adminLogin(); break;
         case 'admin_logout': startSession(); $_SESSION = []; session_destroy(); out(['ok' => true]); break;
         case 'list': requireAdmin(); listAll(); break;
@@ -411,6 +524,9 @@ try {
         case 'delete': requireAdmin(); deleteUser(); break;
         case 'unbind': requireAdmin(); unbind(); break;
         case 'settings': requireAdmin(); saveSettings(); break;
+        case 'pack_get': requireAdmin(); packGet(); break;
+        case 'pack_save': requireAdmin(); packSave(); break;
+        case 'pack_delete': requireAdmin(); packDelete(); break;
         default: fail('unknown', 404);
     }
 } catch (Throwable $e) {

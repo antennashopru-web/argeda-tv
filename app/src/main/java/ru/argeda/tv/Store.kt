@@ -263,7 +263,8 @@ internal class Store private constructor(@JvmField val app: Context) {
         val s = current() ?: return
         val t = readFile(cacheFile(s)) ?: return
         val r = M3u.parse(t)
-        raw = withArgeda(r.list)
+        val pl = if (s.id == Account.SRC_ID) Pack.filter(app, r.list) else r.list
+        raw = withArgeda(pl)
         all = ordered(raw)
         visibleCache = null
         headerEpg = r.epg
@@ -275,9 +276,10 @@ internal class Store private constructor(@JvmField val app: Context) {
 
     private fun deliver(g: Int, s: Source, text: String) {
         val r = M3u.parse(text)
+        val pl = if (s.id == Account.SRC_ID) Pack.filter(app, r.list) else r.list
         main.post {
             if (g != gen) return@post
-            raw = withArgeda(r.list)
+            raw = withArgeda(pl)
             all = ordered(raw)
             visibleCache = null
             headerEpg = r.epg

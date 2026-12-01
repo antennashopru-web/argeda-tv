@@ -107,13 +107,18 @@ function settings(db) {
   return r;
 }
 
-function ctl(u) {
+function ctl(u, db) {
   var c = {};
   ['name', 'status', 'plan', 'msg'].forEach(function (k) { if (u[k]) c[k] = u[k]; });
   c.bill = u.bill !== false;
   if (u.paidUntil > 0) c.paidUntil = u.paidUntil;
   if (u.price != null) c.price = u.price;
-  if (u.playlist) c.playlist = u.playlist;
+  if (u.playlist) {
+    var pl = JSON.parse(JSON.stringify(u.playlist));
+    // Пакет каналов: приставке нужна только версия, сами каналы она скачивает отдельно (a=pack), когда версия меняется.
+    if (pl.pkg) { var m = db && db.table('packv')[String(pl.pkg)]; if (m) pl.pkgV = m.updated; else delete pl.pkg; }
+    c.playlist = pl;
+  }
   return c;
 }
 
@@ -156,7 +161,7 @@ function state(db, u) {
   if (!u) return { auth: false, settings: s, now: now() };
   u.seen = now();
   db.put('users', u.id, u);
-  return { auth: true, login: u.login, ctl: ctl(u), settings: s, now: now() };
+  return { auth: true, login: u.login, ctl: ctl(u, db), settings: s, now: now() };
 }
 
 function hello(db, b) {
@@ -203,12 +208,12 @@ function adminLogin(b) {
   return { ok: true, token: adminToken() };
 }
 
-function userRow(u) {
-  return { id: u.id, login: u.login, phone: u.phone || '', note: u.note || '', selfReg: !!u.selfReg, created: u.created || 0, seen: u.seen || 0, ctl: ctl(u) };
+function userRow(u, db) {
+  return { id: u.id, login: u.login, phone: u.phone || '', note: u.note || '', selfReg: !!u.selfReg, created: u.created || 0, seen: u.seen || 0, ctl: ctl(u, db) };
 }
 
 function listAll(db) {
-  var users = Object.keys(db.table('users')).map(function (k) { return userRow(db.table('users')[k]); })
+  var users = Object.keys(db.table('users')).map(function (k) { return userRow(db.table('users')[k], db); })
     .sort(function (a, b) { return b.created - a.created; });
   var devs = [], dt = db.table('devices');
   for (var h in dt) {
@@ -218,7 +223,7 @@ function listAll(db) {
   devs.sort(function (a, b) { return b.seen - a.seen; });
   var pt = db.table('payments');
   var pays = Object.keys(pt).map(function (k) { return pt[k]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 3000);
-  return { users: users, devices: devs, payments: pays, settings: settings(db), now: now() };
+  return { users: users, devices: devs, payments: pays, settings: settings(db), packs: packList(db), now: now() };
 }
 
 function mustUser(db, id) { var u = db.table('users')[String(Number(id) || 0)]; if (!u) fail('Клиент не найден', 404); return u; }
@@ -230,7 +235,7 @@ function create(db, b) {
   var u = { id: db.nextId('users'), login: login, salt: salt, pass: hashPass(salt, pass), name: str(b.name, 120), phone: str(b.phone, 40),
     note: str(b.note, 255), selfReg: false, created: now(), seen: 0, status: '', bill: true, paidUntil: 0, plan: '', price: null, msg: '', playlist: null };
   db.put('users', u.id, u);
-  return { ok: true, user: userRow(u) };
+  return { ok: true, user: userRow(u, db) };
 }
 
 function save(db, b) {
@@ -252,11 +257,13 @@ function save(db, b) {
       var c = { type: pl.type === 'xtream' ? 'xtream' : 'm3u' };
       var pk = { name: 80, url: 2000, server: 300, user: 120, pass: 120, epg: 2000 };
       for (var x in pk) { var v = str(pl[x], pk[x]); if (v) c[x] = v; }
+      var pid = Number(pl.pkg) || 0;
+      if (pid) { if (!db.table('packv')[String(pid)]) fail('Пакет каналов не найден', 404); c.pkg = pid; }
       u.playlist = c;
     }
   }
   db.put('users', u.id, u);
-  return { ok: true, user: userRow(u) };
+  return { ok: true, user: userRow(u, db) };
 }
 
 /** +N месяцев по московскому времени (UTC+3, без перехода на летнее время). */
@@ -308,12 +315,74 @@ function saveSettings(db, b) {
   return { ok: true, settings: settings(db) };
 }
 
+// ---------- Пакеты каналов ----------
+// Диспетчер в Админе отбирает каналы из большого плейлиста провайдера и раскладывает их по своим категориям.
+// packs: id → { id, name, src, updated, cats: [{ n: 'Категория', ch: ['Название канала', …] }] }
+// packv: id → { id, name, updated, count, cats } — короткая запись, её читает каждый hello.
+
+var PACK_MAX = 48000; // ячейка таблицы Google вмещает 50 000 символов
+
+function packList(db) {
+  var t = db.table('packv'), used = {}, ut = db.table('users');
+  for (var k in ut) { var p = ut[k].playlist; if (p && p.pkg) used[p.pkg] = (used[p.pkg] || 0) + 1; }
+  return Object.keys(t).map(function (k) { var m = t[k]; return { id: m.id, name: m.name, updated: m.updated, count: m.count, cats: m.cats, users: used[m.id] || 0 }; })
+    .sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+}
+
+function packGet(db, b) {
+  var p = db.table('packs')[String(Number(b.id) || 0)];
+  if (!p) fail('Пакет не найден', 404);
+  return { ok: true, pack: p };
+}
+
+function packSave(db, b) {
+  var name = str(b.name, 60);
+  if (!name) fail('Введите название пакета');
+  var cats = [], count = 0, seen = {};
+  (Array.isArray(b.cats) ? b.cats : []).forEach(function (c) {
+    var n = str(c && c.n, 60), ch = [];
+    if (!n) return;
+    (Array.isArray(c.ch) ? c.ch : []).forEach(function (x) {
+      var v = str(x, 120), k = v.toLowerCase();
+      if (v && !seen[k]) { seen[k] = 1; ch.push(v); }
+    });
+    if (ch.length) { cats.push({ n: n, ch: ch }); count += ch.length; }
+  });
+  if (!count) fail('В пакете нет каналов');
+  var id = Number(b.id) || 0, t = db.table('packs');
+  if (id && !t[String(id)]) fail('Пакет не найден', 404);
+  if (!id) id = db.nextId('packs');
+  var p = { id: id, name: name, src: str(b.src, 2000), updated: now(), cats: cats };
+  if (JSON.stringify(p).length > PACK_MAX) fail('Слишком много каналов в одном пакете (' + count + '). Уберите часть или разделите на два пакета');
+  db.put('packs', id, p);
+  db.put('packv', id, { id: id, name: name, updated: p.updated, count: count, cats: cats.length });
+  return { ok: true, pack: p, packs: packList(db) };
+}
+
+function packDelete(db, b) {
+  var id = Number(b.id) || 0, ut = db.table('users'), n = 0;
+  for (var k in ut) { var p = ut[k].playlist; if (p && p.pkg === id) n++; }
+  if (n) fail('Пакет подключён у клиентов: ' + n + '. Сначала выберите им другой пакет');
+  db.del('packs', id); db.del('packv', id);
+  return { ok: true, packs: packList(db) };
+}
+
+/** Приставка скачивает свой пакет каналов, когда в hello поменялась его версия (pkgV). */
+function clientPack(db, b) {
+  var x = touchDevice(db, b), u = x.d.user_id ? db.table('users')[x.d.user_id] : null;
+  if (!u) fail('login', 401);
+  var pid = u.playlist && u.playlist.pkg, p = pid && db.table('packs')[String(pid)];
+  if (!p) return { ok: true, pack: null };
+  return { ok: true, pack: { id: p.id, name: p.name, updated: p.updated, cats: p.cats } };
+}
+
 function route(a, b, db) {
   switch (a) {
     case 'hello': return hello(db, b);
     case 'login': return clientLogin(db, b);
     case 'register': return register(db, b);
     case 'logout': return clientLogout(db, b);
+    case 'pack': return clientPack(db, b);
     case 'admin_login': return adminLogin(b);
     case 'admin_logout': return { ok: true };
   }
@@ -326,6 +395,9 @@ function route(a, b, db) {
     case 'delete': return deleteUser(db, b);
     case 'unbind': return unbind(db, b);
     case 'settings': return saveSettings(db, b);
+    case 'pack_get': return packGet(db, b);
+    case 'pack_save': return packSave(db, b);
+    case 'pack_delete': return packDelete(db, b);
   }
   fail('unknown', 404);
 }
