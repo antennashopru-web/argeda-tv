@@ -39,6 +39,11 @@ android {
         }
     }
 
+    // Панель диспетчера (server/www/panel) встроена в приложение.
+    sourceSets {
+        main.assets.srcDirs = ['../server/www']
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

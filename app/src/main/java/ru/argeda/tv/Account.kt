@@ -238,7 +238,8 @@ internal object Account {
             c.useCaches = false
             c.requestMethod = "POST"
             c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            c.instanceFollowRedirects = true // Apps Script отдаёт ответ через переадресацию
             c.outputStream.use { it.write(body.toByteArray()) }
             val code = c.responseCode
             val s = (if (code in 200..299) c.inputStream else c.errorStream)?.use { String(Net.readAll(it, 1 shl 20)) } ?: ""
@@ -247,7 +248,8 @@ internal object Account {
             } catch (_: Exception) {
                 throw java.io.IOException("Сервер ответил ошибкой $code")
             }
-            if (code !in 200..299) throw ServerError(j.optString("error").ifBlank { "Ошибка сервера $code" })
+            // Сервер Google Apps Script всегда отвечает 200, ошибка — в поле error.
+            if (code !in 200..299 || j.has("error")) throw ServerError(j.optString("error").ifBlank { "Ошибка сервера $code" })
             return j
         } finally {
             c.disconnect()

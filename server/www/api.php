@@ -235,7 +235,15 @@ function startSession(): void {
     session_start();
 }
 
+function adminToken(): string {
+    global $CFG;
+    return hash('sha256', $CFG['admin_hash'] . ':token');
+}
+
+/** Диспетчер вошёл: по cookie (браузер) или по токену из ответа admin_login (приложение «ARGEDA Админ»). */
 function requireAdmin(): void {
+    $t = (string) (body()['token'] ?? '');
+    if ($t !== '' && hash_equals(adminToken(), $t)) return;
     startSession();
     if (empty($_SESSION['admin'])) fail('login', 401);
     session_write_close();
@@ -249,7 +257,7 @@ function adminLogin(): void {
     if ($p === '' || !password_verify($p, $CFG['admin_hash'])) fail('Неверный пароль', 403);
     session_regenerate_id(true);
     $_SESSION['admin'] = 1;
-    out(['ok' => true]);
+    out(['ok' => true, 'token' => adminToken()]);
 }
 
 function userRow(array $u): array {

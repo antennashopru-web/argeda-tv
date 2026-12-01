@@ -134,17 +134,22 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DAY = 864e5;
 const PLANS = [[1, '1 месяц'], [2, '2 месяца'], [3, '3 месяца'], [12, '1 год']];
-const API = (window.ARGEDA_API || '../api.php') + '?a=';
+// Адрес сервера: ?api=… (так открывает приложение «ARGEDA Админ»), иначе api.php рядом с панелью.
+const API = (new URLSearchParams(location.search).get('api') || window.ARGEDA_API || '../api.php') + '?a=';
+let token = '';
+try { token = localStorage.getItem('argeda_token') || ''; } catch (e) { /* без хранилища — вход каждый раз */ }
 
 let devices = {}, boxes = [], settings = {}, payments = [], filter = 'all', openId = null, openSig = '', offset = 0;
 const now = () => Date.now() + offset;
 
 async function api(action, data) {
-  const r = await fetch(API + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}) });
+  // text/plain — «простой» запрос без предварительного OPTIONS (его не умеет сервер Google Apps Script).
+  const r = await fetch(API + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token }, data || {})) });
   let j = {};
   try { j = await r.json(); } catch (e) { /* пусто */ }
-  if (r.status === 401) { showLogin(); throw new Error('Нужно войти'); }
-  if (!r.ok) throw new Error(j.error || ('ошибка ' + r.status));
+  const status = j.status || r.status;
+  if (status === 401) { showLogin(); throw new Error('Нужно войти'); }
+  if (!r.ok || j.error) throw new Error(j.error || ('ошибка ' + r.status));
   return j;
 }
 
@@ -400,10 +405,10 @@ async function refresh(force) {
 function showLogin() { $('login').classList.remove('hide'); $('app').classList.add('hide'); $('logout').classList.add('hide'); }
 $('loginForm').onsubmit = async (e) => {
   e.preventDefault();
-  try { await api('admin_login', { password: $('pw').value }); $('pw').value = ''; $('loginMsg').textContent = ''; await refresh(); }
+  try { const res = await api('admin_login', { password: $('pw').value }); token = res.token || ''; try { localStorage.setItem('argeda_token', token); } catch (x) { /* ничего */ } $('pw').value = ''; $('loginMsg').textContent = ''; await refresh(); }
   catch (err) { $('loginMsg').textContent = err.message; }
 };
-$('logout').onclick = async () => { try { await api('admin_logout'); } catch (e) { /* всё равно */ } showLogin(); };
+$('logout').onclick = async () => { try { await api('admin_logout'); } catch (e) { /* всё равно */ } token = ''; try { localStorage.removeItem('argeda_token'); } catch (x) { /* ничего */ } showLogin(); };
 
 $('login').classList.add('hide');
 refresh().catch(() => {});

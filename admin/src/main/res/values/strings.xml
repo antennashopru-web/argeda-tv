@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ARGEDA Админ</string>
-    <!-- Адрес панели на сервере аккаунтов, например https://argeda.example.ru/panel/ -->
-    <string name="panel_url" translatable="false"></string>
+    <!-- Адрес сервера аккаунтов: веб-приложение Google Apps Script (…/exec) или https://сайт/api.php на Beget -->
+    <string name="api_url" translatable="false"></string>
 </resources>

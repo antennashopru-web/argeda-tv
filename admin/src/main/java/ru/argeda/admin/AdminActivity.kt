@@ -24,8 +24,10 @@ class AdminActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = Color.parseColor("#7C3AED")
-        val url = getString(R.string.panel_url).trim()
-        if (url.isEmpty()) {
+        // Панель лежит внутри приложения (server/www/panel), сервер — по адресу api_url (Google Apps Script или Beget).
+        val api = getString(R.string.api_url).trim()
+        val url = "file:///android_asset/panel/index.html?api=" + java.net.URLEncoder.encode(api, "UTF-8")
+        if (api.isEmpty()) {
             setContentView(TextView(this).apply {
                 text = "Сервер ещё не подключён.\nОбновите приложение, когда появится адрес сервера."
                 gravity = Gravity.CENTER
@@ -36,6 +38,9 @@ class AdminActivity : Activity() {
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        // Страница из приложения обращается к серверу на другом адресе.
+        @Suppress("DEPRECATION")
+        web.settings.allowUniversalAccessFromFileURLs = true
         CookieManager.getInstance().setAcceptCookie(true)
         web.webChromeClient = WebChromeClient() // окна подтверждения и ввода (confirm, prompt)
         web.webViewClient = object : WebViewClient() {
