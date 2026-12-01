@@ -42,6 +42,11 @@ class AdminActivity : Activity() {
         @Suppress("DEPRECATION")
         web.settings.allowUniversalAccessFromFileURLs = true
         CookieManager.getInstance().setAcceptCookie(true)
+        // Кнопка «Проверить обновления» в настройках панели вызывает приложение через этот мостик.
+        web.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface fun version(): String = Updater.versionName(this@AdminActivity)
+            @android.webkit.JavascriptInterface fun checkUpdate() { runOnUiThread { Updater.check(this@AdminActivity, true) } }
+        }, "ArgedaApp")
         web.webChromeClient = WebChromeClient() // окна подтверждения и ввода (confirm, prompt)
         web.webViewClient = object : WebViewClient() {
             override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
@@ -65,6 +70,12 @@ class AdminActivity : Activity() {
         window.navigationBarColor = Color.parseColor("#071D45")
         setContentView(root)
         if (b != null) web.restoreState(b) else web.loadUrl(url)
+        if (b == null) Updater.check(this, false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Updater.resume(this)
     }
 
     override fun onSaveInstanceState(out: Bundle) {
