@@ -547,6 +547,13 @@ internal class Store private constructor(@JvmField val app: Context) {
         p.edit().putStringSet("hidden", HashSet(hiddenCh)).apply()
     }
 
+    /** Корзина «Удалённые»: удалённые пользователем каналы, которые есть в текущем плейлисте. */
+    fun deleted(): List<Channel> {
+        if (hiddenCh.isEmpty()) return emptyList()
+        val kids = kids()
+        return all.filter { hiddenCh.contains(it.key()) && (!kids || kidsOk(it)) }
+    }
+
     fun unhide(key: String) {
         hiddenCh.remove(key)
         visibleCache = null

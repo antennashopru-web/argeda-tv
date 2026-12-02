@@ -222,9 +222,17 @@ internal class PlayerActivity : Activity(), Playback.Listener {
                 val br = browse ?: return
                 if (pos < 0 || pos >= br.size) return
                 val c = br[pos]
-                val on = st.toggleFav(c)
-                Ui.toast(this@PlayerActivity, if (on) "«" + c.name + "» добавлен в избранное" else "«" + c.name + "» убран из избранного")
-                sa.notifyItemChanged(pos)
+                keepSide()
+                val items = arrayOf(if (st.isFav(c)) "★  Убрать из избранного" else "☆  В избранное", "✕  Удалить канал")
+                AlertDialog.Builder(this@PlayerActivity).setTitle(c.name).setItems(items) { _, w ->
+                    keepSide()
+                    if (w == 0) {
+                        val on = st.toggleFav(c)
+                        Ui.toast(this@PlayerActivity, if (on) "«" + c.name + "» добавлен в избранное" else "«" + c.name + "» убран из избранного")
+                        val i = browse?.indexOf(c) ?: -1
+                        if (i >= 0) sa.notifyItemChanged(i)
+                    } else askDelete(c)
+                }.show()
             }
 
             override fun focus(pos: Int) {}
@@ -950,6 +958,43 @@ internal class PlayerActivity : Activity(), Playback.Listener {
     private fun keepSide() {
         ui.removeCallbacks(hideSideRun)
         ui.postDelayed(hideSideRun, if (sideSearch.visibility == View.VISIBLE) 60_000L else 20_000L)
+    }
+
+    /** Удаление канала из бокового списка: канал попадает в «Удалённые», вернуть можно на главном экране. */
+    private fun askDelete(c: Channel) {
+        AlertDialog.Builder(this).setTitle("Удалить «" + c.name + "»?")
+            .setMessage("Канал пропадёт из списка и попадёт в категорию «Удалённые». Оттуда его можно вернуть.")
+            .setPositiveButton("Удалить") { _, _ ->
+                st.setHidden(c, true)
+                Ui.toast(this, "«" + c.name + "» удалён. Вернуть: категория «Удалённые»")
+                val cur = list[index]
+                val rest = list.filter { it !== c }
+                if (rest.isEmpty()) {
+                    finish()
+                    return@setPositiveButton
+                }
+                list = rest
+                st.playList = list
+                if (cur === c) {
+                    index = minOf(index, list.size - 1)
+                    switchTo(true) // удалили тот, что смотрим: включаем соседний
+                } else {
+                    index = maxOf(0, list.indexOf(cur))
+                    st.playIndex = index
+                }
+                val br = browse
+                if (br != null) {
+                    val pos = maxOf(0, br.indexOf(c))
+                    val nb = br.filter { it !== c }
+                    browse = nb
+                    sideTitle.text = browseTitle + "  ·  " + nb.size + "  ▾"
+                    sa.current = list[index]
+                    sa.set(nb)
+                    if (side.visibility == View.VISIBLE && nb.isNotEmpty()) focusAt(sideList, minOf(pos, nb.size - 1), 10)
+                }
+                keepSide()
+            }
+            .setNegativeButton("Отмена", null).show()
     }
 
     private fun setBrowse(l: List<Channel>, title: String) {
