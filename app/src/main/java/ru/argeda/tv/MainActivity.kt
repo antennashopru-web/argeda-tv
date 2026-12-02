@@ -193,15 +193,25 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
                 val l = ca.items()
                 if (pos < 0 || pos >= l.size) return
                 val c = l[pos]
+                if (inTrash()) {
+                    askRestore(c)
+                    return
+                }
                 if (!channelsView.isInTouchMode || !st.preview() || (c === sel && same(pb.channel, c))) openFull(c)
                 else select(c, PREVIEW_NOW) // касание: сначала в окне, второе касание — на весь экран
             }
 
             override fun longClick(pos: Int) {
+                if (inTrash()) {
+                    val l = ca.items()
+                    if (pos >= 0 && pos < l.size) askRestore(l[pos])
+                    return
+                }
                 toggleFav(pos)
             }
 
             override fun focus(pos: Int) {
+                if (inTrash()) return // удалённые каналы не включаем даже в окне
                 val l = ca.items()
                 if (pos >= 0 && pos < l.size && l[pos] !== sel) select(l[pos], PREVIEW_LATER)
             }
@@ -233,7 +243,8 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         emptyBtn.setOnClickListener {
             val s = st.current()
-            if (acct()) Account.showInfo(this)
+            if (s != null && st.visible().isEmpty() && !st.busy && st.deleted().isNotEmpty()) manageHidden()
+            else if (acct()) Account.showInfo(this)
             else if (s == null) addSource() else editSource(s)
         }
         search.addTextChangedListener(object : TextWatcher {
@@ -464,6 +475,11 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
                 emptyText.text = if (st.status.isEmpty()) "В плейлисте нет каналов" else "Не удалось загрузить плейлист\n" + st.status
                 emptyBtn.text = if (acct()) "Мой аккаунт" else "Изменить плейлист"
                 emptyBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
+                if (st.deleted().isNotEmpty()) {
+                    // Удалили все каналы: даём сразу вернуть их.
+                    emptyText.text = "Все каналы удалены"
+                    emptyBtn.text = "Вернуть удалённые"
+                }
             }
             if (narrow) source.text = "Плейлисты  ▾"
             return
@@ -529,6 +545,9 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         if (recN > 0) groups.add(Group(G_REC, "Недавние", recN))
         groups.add(Group(G_ALL, "Все каналы", vis.size))
         for ((k, v) in m) if (!st.isFavGroup(k)) groups.add(Group(k, Channel.groupTitle(k), v))
+        // Корзина: удалённые долгим нажатием каналы, отсюда их можно вернуть.
+        val delN = st.deleted().size
+        if (delN > 0) groups.add(Group(G_TRASH, "✕  Удалённые", delN))
         if (indexOfGroup(curGroup) < 0) curGroup = G_ALL
         ga.notifyDataSetChanged()
         if (narrow) source.text = titleOf(curGroup) + "  ▾"
@@ -581,6 +600,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
     private fun channelsFor(g: String, vis: List<Channel>): List<Channel> = when {
         g == G_ALL -> vis
         g == G_REC -> ordered(st.recent, vis)
+        g == G_TRASH -> st.deleted()
         g.startsWith(G_FOLDER) -> st.folder(g.substring(G_FOLDER.length))?.let { ordered(it.keys, vis) } ?: ArrayList()
         g == G_FAV -> ordered(st.favOrder, vis)
         else -> vis.filter { it.group == g }
@@ -592,6 +612,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         id == G_ALL -> "Все каналы"
         id == G_FAV -> "Избранное"
         id == G_REC -> "Недавние"
+        id == G_TRASH -> "Удалённые"
         id.startsWith(G_FOLDER) -> id.substring(G_FOLDER.length)
         else -> Channel.groupTitle(id)
     }
@@ -822,7 +843,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         labels.add("      #  Свой номер канала (сейчас " + c.num + ")…")
         val numAt = labels.size - 1
-        labels.add("      ⊘  Скрыть канал")
+        labels.add("      ✕  Удалить канал")
         val hideAt = labels.size - 1
         labels.add("      ●  Записать…")
         val recAt = labels.size - 1
@@ -847,10 +868,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
                 return@setItems
             }
             if (w == hideAt) {
-                st.setHidden(c, true)
-                Ui.toast(this, "«" + c.name + "» скрыт. Вернуть: Настройки → «Скрытые каналы и категории»")
-                if (same(pb.channel, c)) pb.stop()
-                render()
+                askDelete(c)
                 return@setItems
             }
             if (w == 0) {
@@ -875,6 +893,39 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
                 }
             }
         }.show()
+    }
+
+    private fun inTrash(): Boolean = curGroup == G_TRASH && search.length() == 0
+
+    /** Удаление канала из списка: с подтверждением, канал попадает в «Удалённые». */
+    private fun askDelete(c: Channel) {
+        AlertDialog.Builder(this).setTitle("Удалить «" + c.name + "»?")
+            .setMessage("Канал пропадёт из списка и попадёт в категорию «Удалённые». Оттуда его можно вернуть.")
+            .setPositiveButton("Удалить") { _, _ ->
+                val i = ca.items().indexOf(c)
+                st.setHidden(c, true)
+                if (same(pb.channel, c)) pb.stop()
+                if (sel === c) sel = null
+                Ui.toast(this, "«" + c.name + "» удалён. Вернуть: категория «Удалённые»")
+                render()
+                if (ca.itemCount > 0) focusChannel(minOf(maxOf(i, 0), ca.itemCount - 1))
+            }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    /** Канал из «Удалённых»: вернуть в список. */
+    private fun askRestore(c: Channel) {
+        AlertDialog.Builder(this).setTitle("Вернуть «" + c.name + "»?")
+            .setMessage("Канал снова появится в списке на своём месте.")
+            .setPositiveButton("Вернуть") { _, _ ->
+                val i = ca.items().indexOf(c)
+                st.setHidden(c, false)
+                Ui.toast(this, "«" + c.name + "» возвращён")
+                render()
+                if (ca.itemCount > 0) focusChannel(minOf(maxOf(i, 0), ca.itemCount - 1))
+                else focusGroupId(curGroup)
+            }
+            .setNegativeButton("Отмена", null).show()
     }
 
     /** После изменения избранного или папок: пересчитать группы и обновить список, если он сейчас о них. */
@@ -1067,7 +1118,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
             acts.add { Checker.start(this) { render() } }
         }
         if (st.hiddenCh.isNotEmpty() || st.hiddenGroups.isNotEmpty()) {
-            items.add("Скрытые каналы и категории…")
+            items.add("Удалённые каналы и скрытые категории…")
             acts.add { manageHidden() }
         }
         items.add(if (st.preview()) "Окно предпросмотра: выключить" else "Окно предпросмотра: включить")
@@ -1674,6 +1725,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         private const val G_ALL = "\u0001all"
         private const val G_FAV = "\u0001fav"
         private const val G_REC = "\u0001rec"
+        private const val G_TRASH = "\u0001del"
 
         private fun dayWord(n: Int): String {
             val m10 = n % 10
