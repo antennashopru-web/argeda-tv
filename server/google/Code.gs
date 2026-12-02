@@ -62,6 +62,8 @@ Db.prototype.table = function (name) {
   if (this.cache[name]) return this.cache[name];
   var sh = this.ss.getSheetByName(name) || this.ss.insertSheet(name);
   var n = sh.getLastRow();
+  this.rows = this.rows || {};
+  this.rows[name] = n;
   var rows = n ? sh.getRange(1, 1, n, 2).getValues() : [];
   var t = {};
   rows.forEach(function (r) { if (r[0] !== '') { try { t[String(r[0])] = JSON.parse(r[1]); } catch (x) {} } });
@@ -75,15 +77,29 @@ Db.prototype.flush = function () {
     var sh = this.ss.getSheetByName(name);
     var t = this.cache[name];
     var rows = Object.keys(t).map(function (k) { return [k, JSON.stringify(t[k])]; });
-    sh.clearContents();
+    // Сначала пишем новые строки поверх старых, потом убираем лишний хвост: лист никогда не бывает пустым,
+    // даже если Google оборвёт работу посередине.
     if (rows.length) sh.getRange(1, 1, rows.length, 2).setValues(rows);
+    var old = (this.rows && this.rows[name]) || 0;
+    if (old > rows.length) sh.getRange(rows.length + 1, 1, old - rows.length, 2).clearContent();
+    this.rows[name] = rows.length;
   }
   this.dirty = {};
 };
+/** Новый номер записи. Номера удалённых записей не используются снова (иначе новому клиенту достанется чужая история оплат). */
 Db.prototype.nextId = function (name) {
   var ids = Object.keys(this.table(name)).map(Number).filter(function (x) { return x > 0; });
-  return ids.length ? Math.max.apply(null, ids) + 1 : 1;
+  var props = PropertiesService.getScriptProperties(), key = 'seq_' + name;
+  var n = Math.max(ids.length ? Math.max.apply(null, ids) : 0, Number(props.getProperty(key)) || 0, name === 'users' ? maxPaidUser(this) : 0) + 1;
+  props.setProperty(key, String(n));
+  return n;
 };
+/** Самый большой номер клиента в истории оплат: защищает и от уже удалённых до этого обновления. */
+function maxPaidUser(db) {
+  var pt = db.table('payments'), m = 0;
+  for (var k in pt) m = Math.max(m, Number(pt[k].user_id) || 0);
+  return m;
+}
 
 // ---------- Общее ----------
 
@@ -149,20 +165,30 @@ function keyHash(b) {
   return sha256(k);
 }
 
+// Отметку «был на связи» пишем не чаще раза в 4 минуты: иначе каждый опрос приставки переписывал бы таблицу,
+// и при сотне включённых ТВ сервер Google не успевал бы отвечать.
+var SEEN_STEP = 4 * 60000;
+
 function touchDevice(db, b) {
-  var h = keyHash(b), t = db.table('devices'), d = t[h], ts = now();
+  var h = keyHash(b), t = db.table('devices'), d = t[h], ts = now(), isNew = !d;
   if (!d) d = { id: db.nextId('devmap'), created: ts, user_id: null };
-  d.model = str(b.model, 100); d.ver = str(b.ver, 40); d.android = str(b.android, 20); d.seen = ts;
-  if (!t[h]) db.put('devmap', d.id, h);
-  db.put('devices', h, d);
+  var model = str(b.model, 100), ver = str(b.ver, 40), android = str(b.android, 20);
+  var err = b.err != null ? str(b.err, 300) : (d.err || '');
+  var changed = isNew || d.model !== model || d.ver !== ver || d.android !== android || (d.err || '') !== err || !(ts - (d.seen || 0) < SEEN_STEP);
+  d.model = model; d.ver = ver; d.android = android;
+  if ((d.err || '') !== err) { d.err = err; d.errAt = err ? ts : 0; }
+  if (changed) {
+    d.seen = ts;
+    if (isNew) db.put('devmap', d.id, h);
+    db.put('devices', h, d);
+  }
   return { hash: h, d: d };
 }
 
 function state(db, u) {
   var s = settings(db);
   if (!u) return { auth: false, settings: s, now: now() };
-  u.seen = now();
-  db.put('users', u.id, u);
+  if (!(now() - (u.seen || 0) < SEEN_STEP)) { u.seen = now(); db.put('users', u.id, u); }
   return { auth: true, login: u.login, ctl: ctl(u, db), settings: s, now: now() };
 }
 
@@ -171,12 +197,51 @@ function hello(db, b) {
   return state(db, x.d.user_id ? db.table('users')[x.d.user_id] : null);
 }
 
+// Подбор пароля: после 5 неверных попыток логин закрыт на 15 минут.
+var FAIL_MAX = 5, FAIL_LOCK = 15 * 60000;
+
+function checkFails(db, login) {
+  var f = db.table('fails')[login];
+  if (f && f.n >= FAIL_MAX && now() - f.at < FAIL_LOCK)
+    fail('Слишком много неверных попыток. Попробуйте через ' + Math.max(1, Math.ceil((FAIL_LOCK - (now() - f.at)) / 60000)) + ' мин.', 429);
+}
+function addFail(db, login) {
+  var f = db.table('fails')[login] || { n: 0, at: 0 };
+  if (now() - f.at >= FAIL_LOCK) f.n = 0;
+  f.n++; f.at = now();
+  db.put('fails', login, f);
+}
+
+/** Сколько приставок можно на один логин (диспетчер меняет в карточке клиента). */
+function maxTv(u) { var n = Number(u.maxTv) || 1; return Math.max(1, Math.min(10, n)); }
+
+/** Привязать приставку к клиенту с учётом лимита. Приставку, которая молчит больше 2 дней, место уступает новой. */
+function bindDevice(db, x, u) {
+  if (x.d.user_id === u.id) return;
+  var dt = db.table('devices'), mine = [];
+  for (var h in dt) if (dt[h].user_id === u.id && h !== x.hash) mine.push({ h: h, d: dt[h] });
+  if (mine.length >= maxTv(u)) {
+    mine.sort(function (a, b) { return (a.d.seen || 0) - (b.d.seen || 0); });
+    var old = mine[0];
+    if (now() - (old.d.seen || 0) < 2 * 86400000) {
+      var phone = settings(db).phone;
+      fail('Этот логин уже работает на другом телевизоре' + (maxTv(u) > 1 ? ' (можно ' + maxTv(u) + ')' : '') +
+        '. Чтобы смотреть здесь, позвоните оператору' + (phone ? ': ' + phone : '') + '.', 409);
+    }
+    old.d.user_id = null; db.put('devices', old.h, old.d);
+  }
+  x.d.user_id = u.id; db.put('devices', x.hash, x.d);
+}
+
 function clientLogin(db, b) {
   var x = touchDevice(db, b);
   Utilities.sleep(300);
-  var u = findLogin(db, String(b.login || '').trim().toLowerCase());
-  if (!u || hashPass(u.salt, String(b.password || '')) !== u.pass) fail('Неверный логин или пароль', 403);
-  x.d.user_id = u.id; db.put('devices', x.hash, x.d);
+  var login = String(b.login || '').trim().toLowerCase();
+  checkFails(db, login);
+  var u = findLogin(db, login);
+  if (!u || hashPass(u.salt, String(b.password || '')) !== u.pass) { addFail(db, login); db.flush(); fail('Неверный логин или пароль', 403); }
+  if (db.table('fails')[login]) db.del('fails', login);
+  bindDevice(db, x, u);
   return state(db, u);
 }
 
@@ -210,14 +275,16 @@ function adminToken() {
 }
 function requireAdmin(b) { if (String(b.token || '') !== adminToken()) fail('login', 401); }
 
-function adminLogin(b) {
+function adminLogin(db, b) {
   Utilities.sleep(400);
-  if (!b.password || sha256(ADMIN_SALT + String(b.password)) !== ADMIN_HASH) fail('Неверный пароль', 403);
+  checkFails(db, '*admin');
+  if (!b.password || sha256(ADMIN_SALT + String(b.password)) !== ADMIN_HASH) { addFail(db, '*admin'); db.flush(); fail('Неверный пароль', 403); }
+  if (db.table('fails')['*admin']) db.del('fails', '*admin');
   return { ok: true, token: adminToken() };
 }
 
 function userRow(u, db) {
-  return { id: u.id, login: u.login, phone: u.phone || '', note: u.note || '', selfReg: !!u.selfReg, created: u.created || 0, seen: u.seen || 0, ctl: ctl(u, db) };
+  return { id: u.id, login: u.login, phone: u.phone || '', note: u.note || '', selfReg: !!u.selfReg, created: u.created || 0, seen: u.seen || 0, maxTv: maxTv(u), ctl: ctl(u, db) };
 }
 
 function listAll(db) {
@@ -226,7 +293,7 @@ function listAll(db) {
   var devs = [], dt = db.table('devices');
   for (var h in dt) {
     var d = dt[h];
-    if (d.user_id) devs.push({ id: d.id, user_id: d.user_id, model: d.model || '', ver: d.ver || '', android: d.android || '', ip: '', created: d.created || 0, seen: d.seen || 0 });
+    if (d.user_id) devs.push({ id: d.id, user_id: d.user_id, model: d.model || '', ver: d.ver || '', android: d.android || '', ip: '', created: d.created || 0, seen: d.seen || 0, err: d.err || '', errAt: d.errAt || 0 });
   }
   devs.sort(function (a, b) { return b.seen - a.seen; });
   var pt = db.table('payments');
@@ -256,6 +323,7 @@ function save(db, b) {
     u.status = String(f.status);
   }
   if ('bill' in f) u.bill = !!f.bill;
+  if ('maxTv' in f) u.maxTv = Math.max(1, Math.min(10, Math.round(Number(f.maxTv) || 1)));
   if ('ads' in f) u.ads = !!f.ads;
   if ('price' in f) u.price = f.price === null || f.price === '' ? null : Math.max(0, Math.round(Number(f.price) || 0));
   if ('paidUntil' in f) u.paidUntil = Math.max(0, Math.round(Number(f.paidUntil) || 0));
@@ -289,12 +357,36 @@ function extend(db, b) {
   if (!PLANS[months]) fail('bad months');
   var s = settings(db);
   var amount = b.amount != null && b.amount !== '' ? Math.max(0, Math.round(Number(b.amount) || 0)) : (Number(s['p' + months]) || 0);
-  var ts = now(), until = addMonths(Math.max(ts, u.paidUntil || 0), months);
+  var ts = now(), u_from = u.paidUntil || 0, until = addMonths(Math.max(ts, u_from), months);
   u.paidUntil = until; u.plan = PLANS[months]; u.status = 'active'; u.msg = ''; u.bill = true;
   db.put('users', u.id, u);
   var pid = db.nextId('payments');
-  db.put('payments', pid, { id: pid, user_id: u.id, login: u.login, name: u.name || '', at: ts, months: months, plan: PLANS[months], amount: amount, until: until });
+  db.put('payments', pid, { id: pid, user_id: u.id, login: u.login, name: u.name || '', at: ts, months: months, plan: PLANS[months], amount: amount, until: until, from: u_from });
   return { ok: true, until: until };
+}
+
+/** Отменить ошибочную оплату: только последнюю у клиента, срок возвращается к прежнему. */
+function payCancel(db, b) {
+  var pt = db.table('payments'), p = pt[String(Number(b.pay) || 0)];
+  if (!p) fail('Оплата не найдена', 404);
+  for (var k in pt) if (pt[k].user_id === p.user_id && pt[k].at > p.at) fail('Отменить можно только последнюю оплату клиента');
+  var u = db.table('users')[String(p.user_id)];
+  if (u) {
+    if (u.paidUntil === p.until) u.paidUntil = p.from != null ? p.from : Math.max(0, addMonths(p.until, -p.months));
+    var prev = null;
+    for (var j in pt) if (pt[j].user_id === p.user_id && pt[j].id !== p.id && (!prev || pt[j].at > prev.at)) prev = pt[j];
+    u.plan = prev ? prev.plan : '';
+    db.put('users', u.id, u);
+  }
+  db.del('payments', p.id);
+  return { ok: true };
+}
+
+/** Копия всей базы (для файла в Админе). Пароли в ней только в виде хешей. */
+function backup(db) {
+  var r = { app: 'argeda-tv', ver: 1, at: now(), tables: {} };
+  ['users', 'devices', 'devmap', 'payments', 'settings', 'packs', 'packv'].forEach(function (n) { r.tables[n] = db.table(n); });
+  return r;
 }
 
 function deleteUser(db, b) {
@@ -392,7 +484,7 @@ function route(a, b, db) {
     case 'register': return register(db, b);
     case 'logout': return clientLogout(db, b);
     case 'pack': return clientPack(db, b);
-    case 'admin_login': return adminLogin(b);
+    case 'admin_login': return adminLogin(db, b);
     case 'admin_logout': return { ok: true };
   }
   requireAdmin(b);
@@ -403,6 +495,8 @@ function route(a, b, db) {
     case 'extend': return extend(db, b);
     case 'delete': return deleteUser(db, b);
     case 'unbind': return unbind(db, b);
+    case 'pay_cancel': return payCancel(db, b);
+    case 'backup': return backup(db);
     case 'settings': return saveSettings(db, b);
     case 'pack_get': return packGet(db, b);
     case 'pack_save': return packSave(db, b);

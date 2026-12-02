@@ -1097,7 +1097,7 @@ internal class MainActivity : Activity(), Store.Listener, Playback.Listener {
         }
         items.add(if (st.splash()) "Заставка при запуске: выключить" else "Заставка при запуске: включить")
         acts.add { st.setSplash(!st.splash()) }
-        val auto = getSharedPreferences("argeda", MODE_PRIVATE).getBoolean("autostart", false)
+        val auto = BootReceiver.enabled(this)
         items.add(if (auto) "Запуск при включении приставки: выключить" else "Запуск при включении приставки: включить")
         acts.add { setAutostart(!auto) }
         items.add("Таймер сна: " + Alerts.sleepLabel())

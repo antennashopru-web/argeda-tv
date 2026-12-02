@@ -53,6 +53,23 @@ class AdminActivity : Activity() {
                     startActivity(android.content.Intent.createChooser(i, "Отправить клиенту"))
                 }
             }
+            // «Скачать копию базы»: файл отправляется в Telegram, на почту или сохраняется на телефон.
+            @android.webkit.JavascriptInterface fun shareFile(name: String, text: String) {
+                runOnUiThread {
+                    try {
+                        val dir = java.io.File(cacheDir, "backup").apply { mkdirs() }
+                        dir.listFiles()?.forEach { it.delete() }
+                        val f = java.io.File(dir, name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                        f.writeText(text)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this@AdminActivity, "$packageName.files", f)
+                        val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/json")
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(android.content.Intent.createChooser(i, "Сохранить копию базы"))
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(this@AdminActivity, "Не удалось сохранить: " + e.message, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
             // Кнопка «Вставить» у ссылки на плейлист.
             @android.webkit.JavascriptInterface fun paste(): String {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
