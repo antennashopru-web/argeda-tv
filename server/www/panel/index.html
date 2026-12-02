@@ -208,8 +208,10 @@
         <textarea id="s-waitText" rows="2" placeholder="Ожидайте подключения. Оператор подключит каналы в ближайшее время."></textarea>
         <label>Канал ARGEDA: ссылка на ролик (крутится по кругу у всех клиентов)</label>
         <input id="s-promo" inputmode="url" placeholder="Пусто — ролик ARGEDA. «-» — канал выключен">
-        <label>Реклама при переключении каналов: ссылка на короткий ролик (3–5 секунд)</label>
-        <input id="s-ad" inputmode="url" placeholder="Пусто — ролик «Подключите ARGEDA TV»">
+        <label>Реклама при переключении каналов: ролики по 3–5 секунд, до 10 штук — каждая ссылка с новой строки. Идут по очереди</label>
+        <textarea id="s-ad" rows="4" inputmode="url" placeholder="Пусто — ролик «Подключите ARGEDA TV»"></textarea>
+        <label>Показывать рекламу не чаще, чем раз в … минут</label>
+        <input id="s-adEvery" type="number" inputmode="numeric" placeholder="10">
         <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
       </div>
       <button class="primary" id="saveSettings">Сохранить настройки</button>
@@ -397,7 +399,7 @@ function renderDevice() {
       ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div>${b.err ? `<div class="small" style="color:var(--warn)">⚠ ${esc(b.err)}${b.errAt ? ' · ' + fmtShort(b.errAt) : ''}</div>` : ''}</td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
     </div></details>
 
-    <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:16px;margin:8px 0"><input type="checkbox" style="width:22px;height:22px" ${ctl.ads ? 'checked' : ''} onchange="setAds(this.checked)"> 📺 Реклама при переключении каналов (не чаще раза в 10 минут)</label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:16px;margin:8px 0"><input type="checkbox" style="width:22px;height:22px" ${ctl.ads ? 'checked' : ''} onchange="setAds(this.checked)"> 📺 Реклама при переключении каналов (как часто — в Настройках)</label>
 
     <details id="x-pay"><summary>💳 Оплата: дата, сумма, бесплатно</summary><div>
       <div>Оплачено до: <b>${fmtDate(ctl.paidUntil)}</b></div>
@@ -1005,15 +1007,30 @@ $('debtCard').onclick = () => goFilter('late');
 $('soonCard').onclick = () => goFilter('soon');
 
 // ---- настройки ----
-const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'promo', 'ad'];
+const SKEYS = ['phone', 'qr', 'payText', 'suspendText', 'waitText', 'p1', 'p2', 'p3', 'p12', 'remindDays', 'graceDays', 'promo'];
+// Реклама хранится в одной настройке «ad» (сервер менять не нужно): первая строка «every=N» (минуты), дальше ссылки на ролики.
+function parseAd(v) {
+  const lines = String(v || '').split(/\s+/).filter(Boolean);
+  let every = '';
+  const urls = lines.filter((l) => { const m = /^every=(\d+)$/.exec(l); if (m) { every = m[1]; return false; } return true; });
+  return { every, urls };
+}
 let settingsShown = false;
 function renderSettings() {
   for (const k of SKEYS) $('s-' + k).value = settings[k] ?? '';
+  const ad = parseAd(settings.ad);
+  $('s-ad').value = ad.urls.join('\n');
+  $('s-adEvery').value = ad.every;
   $('s-noSignup').checked = !!settings.noSignup;
 }
 $('saveSettings').onclick = async () => {
   const s = {};
   for (const k of SKEYS) s[k] = $('s-' + k).value.trim();
+  const urls = $('s-ad').value.split(/\s+/).filter(Boolean);
+  if (urls.length > 10) { toast('Не больше 10 роликов'); return; }
+  const every = Math.round(Number($('s-adEvery').value)) || 0;
+  s.ad = [every > 0 ? 'every=' + every : '', ...urls].filter(Boolean).join('\n');
+  if (s.ad.length > 1000) { toast('Слишком длинные ссылки: оставьте меньше роликов'); return; }
   s.noSignup = $('s-noSignup').checked;
   try { const r = await api('settings', { settings: s }); settings = r.settings; toast('Настройки сохранены'); renderList(); } catch (e) { fail(e); }
 };
