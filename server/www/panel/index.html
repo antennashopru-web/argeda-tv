@@ -25,9 +25,10 @@
     background: rgba(6,32,58,.55); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }
   header svg { width: 30px; height: 30px; flex: none; }
   header b { font-size: 20px; flex: 1; letter-spacing: .2px; }
-  nav { display: flex; gap: 4px; margin: 12px 16px 0; padding: 4px; border-radius: 14px; background: var(--chip); border: 1px solid var(--line); max-width: 828px; }
+  nav { display: flex; gap: 2px; margin: 12px 16px 0; padding: 4px; border-radius: 14px; background: var(--chip); border: 1px solid var(--line); max-width: 828px; }
   @media (min-width: 860px) { nav { margin: 12px auto 0; } }
-  nav button { flex: 1; background: transparent; color: var(--muted); border: 0; border-radius: 10px; padding: 9px 8px; }
+  nav { overflow-x: auto; scrollbar-width: none; }
+  nav button { flex: 1 0 auto; background: transparent; color: var(--muted); border: 0; border-radius: 10px; padding: 9px 4px; font-size: 13px; }
   nav button.on { background: var(--grad); color: #fff; font-weight: 600; box-shadow: 0 4px 16px rgba(139,92,246,.45); }
   main { max-width: 860px; margin: 0 auto; padding: 12px 16px 80px; }
   button { font: inherit; border-radius: 12px; padding: 10px 14px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer;
@@ -137,6 +138,7 @@
 <div id="app" class="hide">
   <nav>
     <button data-tab="devices" class="on">Клиенты</button>
+    <button data-tab="src">Плейлисты</button>
     <button data-tab="packs">Пакеты</button>
     <button data-tab="money">Оплаты</button>
     <button data-tab="settings">Настройки</button>
@@ -144,11 +146,17 @@
   <main>
     <section id="tab-devices">
       <button class="primary big" onclick="connectNew()">＋ Подключить клиента</button>
-      <input id="q" placeholder="🔍  Найти: логин, имя или телефон" inputmode="search" style="margin-top:12px">
+      <input id="q" placeholder="🔍  Найти: логин, имя, телефон или ссылку плейлиста" inputmode="search" style="margin-top:12px">
       <div class="stats"><div class="card c1"><div class="small">Всего</div><div class="stat" id="stAll">0</div></div><div class="card c2"><div class="small">В сети</div><div class="stat" id="stOn">0</div></div><div class="card c3"><div class="small">Скоро конец</div><div class="stat" id="stSoon">0</div></div></div>
       <div class="chips" id="filters"></div>
       <div id="list"></div>
       <div id="extras"></div>
+    </section>
+
+    <section id="tab-src" class="hide">
+      <div class="small" style="margin:0 2px 10px">Плейлисты, которые вы купили у поставщика. Один плейлист можно отдать нескольким клиентам — здесь видно, у кого он и сколько мест занято. Вставьте ссылку в поиск на вкладке «Клиенты», чтобы найти всех, у кого она стоит.</div>
+      <div id="srcWarn"></div>
+      <div id="srcList"></div>
     </section>
 
     <section id="tab-packs" class="hide">
@@ -252,7 +260,7 @@ const API = (new URLSearchParams(location.search).get('api') || window.ARGEDA_AP
 let token = '';
 try { token = localStorage.getItem('argeda_token') || ''; } catch (e) { /* без хранилища — вход каждый раз */ }
 
-let latestVer = '', devices = {}, boxes = [], settings = {}, payments = [], loginFails = [], trash = [], filter = 'all', openId = null, openSig = '', offset = 0;
+let latestVer = '', sources = [], devices = {}, boxes = [], settings = {}, payments = [], loginFails = [], trash = [], filter = 'all', openId = null, openSig = '', offset = 0;
 const now = () => Date.now() + offset;
 // Приставка отмечается на сервере примерно раз в 5 минут: «в сети» — если была на связи за последние 11 минут.
 const ONLINE = 11 * 6e4;
@@ -331,7 +339,8 @@ function renderList() {
     else if (filter === 'old') { if (!hasOld(d)) return false; }
     else if (filter !== 'all' && !(st === filter || (filter === 'late' && st === 'pay'))) return false;
     if (!q) return true;
-    const name = d.login + ((d.ctl || {}).name || '') + (d.note || '') + (d.phone || '');
+    const pl = (d.ctl || {}).playlist || {};
+    const name = d.login + ((d.ctl || {}).name || '') + (d.note || '') + (d.phone || '') + ' ' + (pl.url || '') + ' ' + (pl.server || '') + ' ' + (pl.user || '');
     return name.replace(/\s/g, '').toLowerCase().includes(q);
   }).sort((a, b) => (b.seen || b.created) - (a.seen || a.created));
   $('list').innerHTML = rows.length ? rows.map((d) => {
@@ -344,9 +353,83 @@ function renderList() {
       <span class="badge ${st.cls}">${st.text}</span></div>`;
   }).join('') : '<div class="center small">Пока пусто. Клиенты появятся здесь, когда зарегистрируются в ARGEDA TV 2, или нажмите «Подключить клиента».</div>';
 }
+// ---- плейлисты поставщика: одна ссылка у нескольких клиентов ----
+/** Ключ плейлиста: ссылка без пробелов и «/» в конце; для Xtream — сервер и логин. */
+function plKey(pl) {
+  if (!pl) return '';
+  if (pl.type === 'xtream' || (!pl.url && pl.server)) return pl.server ? 'xtream:' + String(pl.server).trim().toLowerCase().replace(/\/+$/, '') + '|' + String(pl.user || '').trim() : '';
+  return String(pl.url || '').trim().replace(/\/+$/, '');
+}
+const srcOf = (k) => sources.find((x) => x.key === k) || { key: k };
+/** Клиенты на этой ссылке (кроме exceptId). */
+const usersOn = (k, exceptId) => Object.values(devices).filter((d) => d.id !== exceptId && plKey((d.ctl || {}).playlist) === k);
+const shortKey = (k) => k.startsWith('xtream:') ? 'Xtream ' + k.slice(7).replace('|', ' · ') : k.replace(/^https?:\/\//, '').replace(/^(.{22}).{6,}(.{14})$/, '$1…$2');
+const srcName = (k) => srcOf(k).name || shortKey(k);
+
+/** Перед отправкой ссылки: она уже у других клиентов? Мест у поставщика хватит? true — отправлять. */
+function sourceOk(pl, forId) {
+  const k = plKey(pl);
+  if (!k) return true;
+  const others = usersOn(k, forId), s = srcOf(k), lim = s.limit || 0;
+  if (!others.length) return true;
+  const names = others.map((d) => (d.ctl || {}).name || d.login).join(', ');
+  if (lim && others.length + 1 > lim) return confirm(`⚠ Этот плейлист уже у: ${names}. Мест у поставщика ${lim}, станет занято ${others.length + 1} из ${lim}. Кто-то из клиентов может остаться без каналов. Всё равно отправить?`);
+  return confirm(`Этот плейлист уже у: ${names}. ${lim ? 'Станет занято ' + (others.length + 1) + ' из ' + lim + '.' : 'Сколько мест у поставщика — можно указать на вкладке «Плейлисты».'} Отправить?`);
+}
+
+function renderSources() {
+  const groups = {};
+  for (const d of Object.values(devices)) { const k = plKey((d.ctl || {}).playlist); if (k) (groups[k] = groups[k] || []).push(d); }
+  for (const s of sources) if (!groups[s.key]) groups[s.key] = [];
+  const keys = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || srcName(a).localeCompare(srcName(b)));
+  const warn = [];
+  // Панель обновляется каждые 20 с: перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
+  const sig = JSON.stringify([keys.map((k) => [k, groups[k].map((d) => [d.id, d.seen > now() - ONLINE, state(d).key])]), sources]);
+  if (sig === renderSources.sig) return;
+  renderSources.sig = sig;
+  const keep = new Set([...document.querySelectorAll('#srcList details[open]')].map((x) => x.querySelector('summary b').textContent));
+  $('srcList').innerHTML = keys.length ? keys.map((k, i) => {
+    const s = srcOf(k), us = groups[k], lim = s.limit || 0, over = lim && us.length > lim;
+    const left = s.paidUntil ? s.paidUntil - now() : null;
+    const pay = s.paidUntil ? (left < 0 ? `<span style="color:var(--bad)">у поставщика кончился ${fmtShort(s.paidUntil)}</span>` : left < 5 * DAY ? `<span style="color:var(--warn)">у поставщика до ${fmtShort(s.paidUntil)}</span>` : `у поставщика до ${fmtShort(s.paidUntil)}`) : 'дата оплаты поставщику не указана';
+    if (over) warn.push(`«${esc(srcName(k))}»: занято ${us.length} из ${lim}`);
+    if (s.paidUntil && left < 5 * DAY) warn.push(`«${esc(srcName(k))}»: ${left < 0 ? 'оплата поставщику кончилась' : 'оплатить поставщику до ' + fmtShort(s.paidUntil)}`);
+    return `<details class="card" id="src-${i}"><summary style="display:flex;gap:10px;align-items:center"><div style="flex:1;min-width:0"><b>${esc(srcName(k))}</b><div class="small">${pay}</div></div>
+      <span class="badge ${over ? 'bad' : lim && us.length === lim ? 'warn' : 'ok'}">${us.length}${lim ? ' из ' + lim : ''}</span></summary><div>
+      <div class="small" style="overflow-wrap:anywhere;margin:6px 0">${esc(k.startsWith('xtream:') ? shortKey(k) : k)}</div>
+      ${us.length ? '<table>' + us.map((d) => `<tr><td><a class="link" onclick="openDevice(${d.id})">${esc((d.ctl || {}).name || d.login)}</a><div class="small">${esc(d.login)} · ${ago(d.seen)}</div></td><td style="text-align:right"><span class="badge ${state(d).cls}">${state(d).text}</span></td></tr>`).join('') + '</table>' : '<div class="small">Сейчас ни у кого.</div>'}
+      <div class="row" style="margin-top:8px">
+        <div><label>Название</label><input data-k="name" value="${esc(s.name || '')}" placeholder="Например: Поставщик А, плейлист 1"></div>
+        <div><label>Мест (устройств) у поставщика</label><input data-k="limit" type="number" inputmode="numeric" value="${lim || ''}" placeholder="2"></div>
+        <div><label>Оплачено поставщику до</label><input data-k="paid" type="date" value="${s.paidUntil ? new Date(s.paidUntil + 3 * 36e5).toISOString().slice(0, 10) : ''}"></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="primary" onclick="saveSource(${i})">Сохранить</button><button onclick="findByKey(${i})">Показать в «Клиентах»</button></div>
+    </div></details>`;
+  }).join('') : '<div class="center small">Плейлистов пока нет. Они появятся, когда вы отправите ссылку клиенту.</div>';
+  renderSources.keys = keys;
+  document.querySelectorAll('#srcList details').forEach((x) => { if (keep.has(x.querySelector('summary b').textContent)) x.open = true; });
+  $('srcWarn').innerHTML = warn.length ? `<div class="card" style="border-color:rgba(251,191,36,.6)"><b>⚠ Проверьте</b><div class="small">${warn.join('<br>')}</div></div>` : '';
+  const bad = warn.length;
+  const tab = document.querySelector('nav [data-tab="src"]'); if (tab) tab.innerHTML = 'Плейлисты' + (bad ? '<span style="color:var(--warn)"> •</span>' : '');
+}
+window.saveSource = async (i) => {
+  const k = renderSources.keys[i], box = $('src-' + i), v = (n) => box.querySelector(`[data-k="${n}"]`).value.trim();
+  const paid = v('paid');
+  try {
+    await api('src_save', { key: k, name: v('name'), limit: +v('limit') || 0, paidUntil: paid ? new Date(paid + 'T23:59:00+03:00').getTime() : 0 });
+    toast('Сохранено'); renderSources.sig = ''; await refresh();
+  } catch (e) { fail(e); }
+};
+window.findByKey = (i) => {
+  const k = renderSources.keys[i];
+  $('q').value = k.startsWith('xtream:') ? k.slice(7).split('|')[1] || k.slice(7) : k;
+  goFilter('all');
+};
+
 function renderExtras() {
   const week = loginFails.filter((f) => now() - f.at < 7 * DAY);
-  $('extras').innerHTML = (week.length ? `<details class="card" style="margin-top:12px"><summary><b>⚠ Не смогли войти · ${week.length} за неделю</b></summary>
+  const soon = sources.filter((x) => x.paidUntil && x.paidUntil - now() < 5 * DAY && usersOn(x.key).length);
+  $('extras').innerHTML = (soon.length ? `<div class="card" style="margin-top:12px;border-color:rgba(251,191,36,.6);cursor:pointer" onclick="document.querySelector('nav [data-tab=&quot;src&quot;]').click()"><b>💳 Оплатите поставщику</b><div class="small">${soon.map((x) => esc(srcName(x.key)) + ': ' + (x.paidUntil < now() ? 'кончился ' : 'до ') + fmtShort(x.paidUntil)).join('<br>')}</div></div>` : '') + (week.length ? `<details class="card" style="margin-top:12px"><summary><b>⚠ Не смогли войти · ${week.length} за неделю</b></summary>
     <table style="margin-top:8px">${week.map((f) => `<tr><td>${fmtShort(f.at)} ${new Date(f.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}<div class="small">${esc(f.model || 'приставка')}${f.ver ? ' · v' + esc(f.ver) : ''}</div></td><td><b>${esc(f.login || '—')}</b><div class="small">${esc(f.why)}</div></td></tr>`).join('')}</table>
     <div class="small" style="margin-top:6px">«Нет такого логина» — проверьте, как клиент его набирает. Старая версия приложения — пусть обновит: Настройки → «Проверить обновления».</div></details>` : '') +
     (trash.length ? `<details class="card" style="margin-top:12px"><summary><b>🗑 Корзина · ${trash.length}</b></summary>
@@ -402,6 +485,7 @@ function renderDevice() {
     ${bill && ctl.paidUntil ? `<button class="big" style="margin-top:6px" onclick="remind()">💬 Напомнить об оплате</button>` : ''}`}
 
     <details id="x-pl"><summary>📺 Плейлист${ctl.playlist ? ' · ' + esc(pk ? pk.name : 'все каналы') : ''}</summary><div>
+      ${ctl.playlist && usersOn(plKey(pl), d.id).length ? `<div class="banner warn" style="margin-top:6px"><div class="small">Этот плейлист есть ещё у: ${usersOn(plKey(pl), d.id).map((x) => esc((x.ctl || {}).name || x.login)).join(', ')}${srcOf(plKey(pl)).limit ? ' · занято ' + (usersOn(plKey(pl), d.id).length + 1) + ' из ' + srcOf(plKey(pl)).limit : ''}</div></div>` : ''}
       <div class="row">
         <div><label>Тип</label><select id="d-type"><option value="m3u">Ссылка M3U</option><option value="xtream" ${pl.type === 'xtream' ? 'selected' : ''}>Xtream Codes</option></select></div>
         <div><label>Название на ТВ</label><input id="d-plname" value="${esc(pl.name)}" placeholder="ARGEDA TV"></div>
@@ -559,6 +643,7 @@ window.connectGo = async () => {
     if (!pl.url && (d || !confirm('Ссылки на плейлист нет. Создать клиента без плейлиста? Плейлист можно отправить потом из карточки.'))) return d ? toast('Вставьте ссылку на плейлист') : undefined;
   }
   const noPl = !cx.xt && !pl.url;
+  if (!noPl && !sourceOk(pl, cx.id || 0)) return;
   let login = d ? d.login : normLogin($('c-login').value), pass = d ? '' : $('c-pass').value.trim();
   if (!d) {
     if (!/^[a-z0-9._-]{3,40}$/.test(login) && !/^\+?\d{6,15}$/.test(login)) return toast('Логин: от 3 латинских букв или цифр, без пробелов');
@@ -597,6 +682,7 @@ window.savePlaylist = () => {
   const pl = { type, name: $('d-plname').value.trim(), epg: $('d-epg').value.trim(), pkg: +$('d-pkg').value || 0 };
   if (type === 'xtream') { pl.server = $('d-server').value.trim(); pl.user = $('d-user').value.trim(); pl.pass = $('d-pass').value.trim(); if (!pl.server || !pl.user) return toast('Укажите сервер и логин'); }
   else { pl.url = $('d-url').value.trim(); if (!pl.url) return toast('Вставьте ссылку на плейлист'); }
+  if (plKey(pl) !== plKey((devices[openId].ctl || {}).playlist) && !sourceOk(pl, openId)) return;
   const set = { playlist: pl };
   if (!(devices[openId].ctl || {}).status) set.status = 'active';
   change(set, 'Плейлист отправлен. Включённый ТВ получит его в течение 5 минут, при запуске — сразу');
@@ -1123,7 +1209,8 @@ if (window.ArgedaApp) {
 document.querySelector('nav').onclick = (e) => {
   const t = e.target.dataset.tab; if (!t) return;
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-  for (const x of ['devices', 'packs', 'money', 'settings']) $('tab-' + x).classList.toggle('hide', x !== t);
+  if (t === 'src') renderSources();
+  for (const x of ['devices', 'src', 'packs', 'money', 'settings']) $('tab-' + x).classList.toggle('hide', x !== t);
   if (t === 'settings') renderSettings();
 };
 
@@ -1136,10 +1223,10 @@ async function refresh(force) {
   boxes = r.devices;
   payments = r.payments; settings = r.settings;
   if (r.packs) packs = r.packs;
-  loginFails = r.fails || []; trash = r.trash || []; latestVer = r.latestVer || '';
+  loginFails = r.fails || []; trash = r.trash || []; latestVer = r.latestVer || ''; sources = r.sources || [];
   renderPacks();
   if (!settingsShown) { renderSettings(); settingsShown = true; }
-  renderList(); renderExtras(); renderMoney();
+  renderList(); renderExtras(); renderMoney(); renderSources();
   // Приставка отмечается раз в несколько минут — карточку перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
   if (openId) { const sig = sigOf(openId); if (force || sig !== openSig) { openSig = sig; renderDevice(); } }
   $('login').classList.add('hide'); $('app').classList.remove('hide'); $('logout').classList.remove('hide');
