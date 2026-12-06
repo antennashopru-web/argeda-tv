@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Фон «Стекло» (дизайн Kie, 2026-12): бирюзово-синий градиент с мягкими пятнами света. -->
+<!-- Угол градиента кратен 45: на Android 9 и старше иначе приложение падает при запуске. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
-        <shape><gradient android:type="linear" android:angle="300"
+        <shape><gradient android:type="linear" android:angle="315"
             android:startColor="#0A4A63" android:centerColor="#0A3366" android:endColor="#071D45" /></shape>
     </item>
     <item>
