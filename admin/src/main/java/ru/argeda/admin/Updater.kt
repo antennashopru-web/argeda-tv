@@ -81,7 +81,16 @@ object Updater {
             listOf(CDN + "argeda-admin-$code.apk", "https://github.com/$REPO/releases/download/${j.optString("tag")}/argeda-admin-$code.apk"), j.optLong("size"))
     }
 
+    /** Свой сервер ARGEDA раздаёт обновления: https://<сервер>/update/ (ставит AdminActivity по адресу api). */
+    @Volatile var own: String? = null
+
     private fun find(): Release? = try {
+        val o = own ?: throw IOException("нет своего сервера")
+        val r = fromMirror(get(o + "latest-admin.json"))
+        Release(r.code, r.tag, r.notes, listOf(o + "argeda-admin-${r.code}.apk") + r.urls, r.size)
+    } catch (_: Exception) { findGithub() }
+
+    private fun findGithub(): Release? = try {
         fromApi(get(API))
     } catch (e: Exception) {
         try { fromMirror(get(CDN + "latest-admin.json")) } catch (_: Exception) { throw e }

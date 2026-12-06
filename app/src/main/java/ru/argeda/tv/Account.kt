@@ -81,6 +81,18 @@ internal object Account {
 
     // ---------- Адрес сервера ----------
 
+    /**
+     * Свой сервер раздаёт и обновления приложения: https://<сервер>/update/ (копия ветки update2).
+     * Для сервера Google такого нет — null. Старые приставки без доверия к сертификату — по http.
+     */
+    @JvmStatic
+    fun updateBase(): String? {
+        if (!::p.isInitialized) return null
+        val host = Regex("^https?://([^/]+)/").find(url)?.groupValues?.get(1) ?: return null
+        if (host.endsWith("google.com")) return null
+        return (if (p.getBoolean("plainHttp", false)) "http://" else "https://") + host + "/update/"
+    }
+
     /** Где лежит текущий адрес сервера: ветка update2 через jsDelivr и напрямую (её пишет сборка из account.xml). */
     private val SERVER_INFO = listOf(
         "https://cdn.jsdelivr.net/gh/antennashopru-web/argeda-tv@update2/server.json",

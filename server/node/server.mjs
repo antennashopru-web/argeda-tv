@@ -4,7 +4,7 @@
 //   node server/node/server.mjs --check    — только проверить, что Code.gs загружается
 // Сверх протокола Code.gs: a=restore (только диспетчер) — заменить базу копией из a=backup.
 import { createServer } from 'node:http';
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, unlinkSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, readdirSync, unlinkSync, openSync, fsyncSync, closeSync, statSync, createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import vm from 'node:vm';
 import path from 'node:path';
@@ -80,6 +80,8 @@ function restore(body) {
 }
 
 const PANEL = path.join(root, 'server/www/panel');
+// Обновления приложений: копия ветки update2 (её кладёт sync-update.sh), чтобы приставкам не нужен был GitHub.
+const UPDATE = process.env.UPDATE_DIR || path.join(DATA, 'update');
 createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Cache-Control': 'no-store' }); res.end(body); };
@@ -88,6 +90,15 @@ createServer((req, res) => {
     const f = path.join(PANEL, path.normalize(u.pathname.slice(7)) || 'index.html');
     if (!f.startsWith(PANEL) || !existsSync(f)) return send(404, 'text/plain', 'not found');
     return send(200, f.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream', readFileSync(f));
+  }
+  if (u.pathname.startsWith('/update/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const name = u.pathname.slice(8);
+    const f = path.join(UPDATE, name);
+    if (!/^[A-Za-z0-9._-]+\.(apk|json)$/.test(name) || !existsSync(f)) return send(404, 'text/plain', 'not found');
+    const size = statSync(f).size;
+    res.writeHead(200, { 'Content-Type': name.endsWith('.apk') ? 'application/vnd.android.package-archive' : 'application/json; charset=utf-8', 'Content-Length': size, 'Access-Control-Allow-Origin': '*', 'Cache-Control': name.endsWith('.json') ? 'no-store' : 'public, max-age=86400' });
+    if (req.method === 'HEAD') return res.end();
+    return createReadStream(f).pipe(res);
   }
   if (req.method !== 'POST') return send(200, 'application/json; charset=utf-8', ctx.doGet().t);
   let body = '', size = 0;

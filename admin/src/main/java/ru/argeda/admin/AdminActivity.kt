@@ -29,6 +29,7 @@ class AdminActivity : Activity() {
         // Сервер переехал после сборки — адрес из server.json (тот же, по которому переходят приставки).
         val api = if (built.isEmpty()) "" else getSharedPreferences("admin", MODE_PRIVATE).getString("srvUrl", null)?.takeIf { goodUrl(it) } ?: built
         val url = panelUrl(api)
+        setOwnUpdates(api)
         if (api.isEmpty()) {
             setContentView(TextView(this).apply {
                 text = "Сервер ещё не подключён.\nОбновите приложение, когда появится адрес сервера."
@@ -105,6 +106,12 @@ class AdminActivity : Activity() {
         followServer(api)
     }
 
+    /** Обновления Админа — со своего сервера ARGEDA, если он не Google. */
+    private fun setOwnUpdates(api: String) {
+        val host = Regex("^https?://([^/]+)/").find(api)?.groupValues?.get(1)
+        Updater.own = if (host == null || host.endsWith("google.com")) null else "https://$host/update/"
+    }
+
     private fun panelUrl(api: String) = "file:///android_asset/panel/index.html?api=" + java.net.URLEncoder.encode(api, "UTF-8")
 
     private fun goodUrl(u: String) = Regex("^https://[A-Za-z0-9.-]+/[A-Za-z0-9/._~%-]*$").matches(u)
@@ -130,6 +137,7 @@ class AdminActivity : Activity() {
                 }
                 if (goodUrl(u) && u != current) {
                     getSharedPreferences("admin", MODE_PRIVATE).edit().putString("srvUrl", u).apply()
+                    setOwnUpdates(u)
                     runOnUiThread { if (!isFinishing && ::web.isInitialized) web.loadUrl(panelUrl(u)) }
                 }
                 return@Thread
