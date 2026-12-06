@@ -75,6 +75,41 @@ internal object Account {
         app = c.applicationContext
         p = app.getSharedPreferences("account", Context.MODE_PRIVATE)
         url = app.getString(R.string.acct_url).trim()
+        // Сервер переехал после сборки этой версии — адрес из server.json (см. followServer).
+        if (url.isNotEmpty()) p.getString("srvUrl", "")?.takeIf { goodUrl(it) }?.let { url = it }
+    }
+
+    // ---------- Адрес сервера ----------
+
+    /** Где лежит текущий адрес сервера: ветка update2 через jsDelivr и напрямую (её пишет сборка из account.xml). */
+    private val SERVER_INFO = listOf(
+        "https://cdn.jsdelivr.net/gh/antennashopru-web/argeda-tv@update2/server.json",
+        "https://raw.githubusercontent.com/antennashopru-web/argeda-tv/update2/server.json",
+    )
+    private const val SERVER_EVERY = 6 * 3600_000L
+
+    private fun goodUrl(u: String) = Regex("^https://[A-Za-z0-9.-]+/[A-Za-z0-9/._~%-]*$").matches(u)
+
+    /**
+     * Узнать, не переехал ли сервер аккаунтов. Так было уже дважды: приставка со старым адресом не видела
+     * клиентов, которых диспетчер создал на новом сервере («Неверный логин или пароль»).
+     * Возвращает true, если адрес поменялся. Вызывать не на главном потоке.
+     */
+    private fun followServer(force: Boolean): Boolean {
+        val now = System.currentTimeMillis()
+        if (!force && now - p.getLong("srvAt", 0) < SERVER_EVERY) return false
+        for (src in SERVER_INFO) {
+            try {
+                val u = JSONObject(Net.getTextQuick(src, null, 4096)).optString("url").trim()
+                p.edit().putLong("srvAt", now).apply()
+                if (!goodUrl(u) || u == url) return false
+                url = u
+                p.edit().putString("srvUrl", u).putBoolean("plainHttp", false).apply()
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
     }
 
     // ---------- Сведения для экранов ----------
@@ -303,7 +338,14 @@ internal object Account {
         init(c)
         IO.execute {
             val err = try {
-                val r = call(if (register) "register" else "login", fields)
+                val r = try {
+                    call(if (register) "register" else "login", fields)
+                } catch (e: Exception) {
+                    // Логин не найден или сервер молчит: возможно, сервер переехал — спросим новый адрес и повторим.
+                    if (e is ServerError && !(e.message ?: "").startsWith("Неверный")) throw e
+                    if (!followServer(true)) throw e
+                    call(if (register) "register" else "login", fields)
+                }
                 save(r)
                 if (r.optBoolean("auth")) null else "Не удалось войти"
             } catch (e: ServerError) {
@@ -320,6 +362,7 @@ internal object Account {
         init(c)
         IO.execute {
             try {
+                followServer(false)
                 save(call("hello", JSONObject()))
             } catch (_: Exception) {
             }
@@ -382,6 +425,7 @@ internal object Account {
 
     private fun syncNow() {
         if (!loggedIn(app)) return
+        followServer(false)
         val r = call("hello", JSONObject())
         save(r)
         syncPack()

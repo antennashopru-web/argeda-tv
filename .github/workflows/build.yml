@@ -117,15 +117,18 @@ jobs:
           cp "argeda-admin-$CODE.apk" "$D/"
           jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-admin-$CODE.apk")" \
             --arg notes "$NOTES" '{code:$code, tag:$tag, size:$size, notes:$notes}' > "$D/latest-admin.json"
+          # server.json — текущий адрес сервера аккаунтов: приставки сверяются с ним и сами переезжают на новый сервер.
+          ACCT="$(sed -nE 's/.*name="acct_url"[^>]*>([^<]*)<.*/\1/p' app/src/main/res/values/account.xml | tr -d '[:space:]')"
+          jq -n --arg url "$ACCT" '{url:$url}' > "$D/server.json"
           cd "$D"
           git init -q -b update2
           # argeda-tv2.apk — постоянная ссылка для ручной установки, всегда последняя версия.
-          git add "argeda-tv2-$CODE.apk" argeda-tv2.apk latest.json "argeda-admin-$CODE.apk" latest-admin.json
+          git add "argeda-tv2-$CODE.apk" argeda-tv2.apk latest.json "argeda-admin-$CODE.apk" latest-admin.json server.json
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "ARGEDA TV 2 $VERSION_NAME (код $CODE)"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" update2
           # jsDelivr кэширует ветку: сбрасываем кэш, чтобы через CDN сразу была видна новая версия.
-          for f in latest.json argeda-tv2.apk "argeda-tv2-$CODE.apk" latest-admin.json "argeda-admin-$CODE.apk"; do
+          for f in latest.json server.json argeda-tv2.apk "argeda-tv2-$CODE.apk" latest-admin.json "argeda-admin-$CODE.apk"; do
             curl -fsS -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@update2/$f" > /dev/null || echo "::warning::jsDelivr purge $f не удался"
           done
 

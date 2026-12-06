@@ -178,6 +178,12 @@ internal class LoginActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Старая сборка могла смотреть на прежний сервер: предложим обновление прямо на экране входа.
+        Updater.check(this, false)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         // Без входа приложением пользоваться нельзя: «Назад» закрывает его.
