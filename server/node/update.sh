@@ -1,6 +1,8 @@
 #!/bin/bash
 # Таймер argeda-update: если в main изменился код сервера — обновить и перезапустить службу. Данные не трогаются.
 set -euo pipefail
+# Обновления приложений раздаёт сам сервер (/update/): копия ветки update2, чтобы приставкам не нужен был GitHub.
+bash /opt/argeda-tv/server/node/sync-update.sh || echo "Копия обновлений не обновилась, попробую через 5 минут"
 cd /opt/argeda-tv
 git fetch -q --depth 1 origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] && exit 0

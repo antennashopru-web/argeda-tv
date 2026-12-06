@@ -146,7 +146,8 @@ internal object Updater {
     fun find(): Release {
         // Все способы сразу и параллельно: берём первый удачный ответ. Если адрес висит
         // (провайдер не пускает), не ждём его тайм-аута по очереди — проверка укладывается в ~20 с.
-        val pool = Executors.newFixedThreadPool(4)
+        val own = Account.updateBase()
+        val pool = Executors.newFixedThreadPool(5)
         try {
             val cs = ExecutorCompletionService<Release>(pool)
             val apiErr = AtomicReference<Exception>()
@@ -160,11 +161,13 @@ internal object Updater {
             }
             cs.submit { fromMirror(Net.getTextQuick(MIRROR_INFO, Net.UA, 1 shl 16)) }
             cs.submit { fromMirror(Net.getTextQuick(CDN + "latest.json", Net.UA, 1 shl 16)) }
+            // Свой сервер ARGEDA: работает и там, где провайдер не пускает на GitHub.
+            if (own != null) cs.submit { fromMirror(Net.getTextQuick(own + "latest.json", Net.UA, 1 shl 16)) }
             // Зеркала (особенно jsDelivr) могут несколько минут отдавать прошлую версию. Поэтому после
             // первого удачного ответа ждём остальные ещё до 4 с и берём самую новую версию из всех.
             var until = System.currentTimeMillis() + 20000
             var best: Release? = null
-            for (i in 0 until 3) {
+            for (i in 0 until (if (own != null) 4 else 3)) {
                 val left = until - System.currentTimeMillis()
                 val f = (if (left > 0) cs.poll(left, TimeUnit.MILLISECONDS) else null) ?: break
                 try {
@@ -240,6 +243,8 @@ internal object Updater {
         val name = "argeda-tv2-$code.apk"
         // Через API: GitHub сразу отдаёт ссылку на хранилище файлов. Обычная ссылка релиза
         // (github.com/…/releases/download/…) временами отвечает 504, поэтому она не первая.
+        // Сначала свой сервер ARGEDA: он ближе и не зависит от GitHub.
+        Account.updateBase()?.let { l.add(Source(it + name, null)) }
         if (!api.isNullOrEmpty()) l.add(Source(api, OCTET))
         if (!browser.isNullOrEmpty()) l.add(Source(browser, null))
         l.add(Source(MIRROR + name, null))
