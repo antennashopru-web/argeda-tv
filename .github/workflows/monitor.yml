@@ -1,0 +1,28 @@
+name: Сервер на связи
+
+# Каждые 15 минут проверяет, что сервер аккаунтов отвечает. Если нет (3 попытки за 2 минуты) — проверка падает,
+# и GitHub присылает письмо владельцу репозитория. Адрес берётся из update2/server.json: после переезда проверка идёт на новый.
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Проверить сервер
+        run: |
+          URL=$(curl -fsS -m 20 https://raw.githubusercontent.com/${{ github.repository }}/update2/server.json | sed -nE 's/.*"url": *"([^"]+)".*/\1/p')
+          [ -n "$URL" ] || URL=https://155-212-143-44.sslip.io/api
+          echo "Сервер: $URL"
+          for i in 1 2 3; do
+            if curl -fsS -m 20 "$URL" | grep -q '"ok":true'; then echo "Сервер отвечает"; exit 0; fi
+            sleep 40
+          done
+          echo "::error::Сервер аккаунтов ARGEDA не отвечает: $URL"
+          exit 1

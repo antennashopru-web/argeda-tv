@@ -73,6 +73,15 @@ class AdminActivity : Activity() {
                     }
                 }
             }
+            // Копия базы раз в день сама сохраняется на телефон (последние 14): если сервер пропадёт, данные останутся.
+            @android.webkit.JavascriptInterface fun saveBackup(name: String, text: String): Boolean = try {
+                val dir = java.io.File(getExternalFilesDir(null) ?: filesDir, "backups").apply { mkdirs() }
+                java.io.File(dir, name.replace(Regex("[^A-Za-z0-9._-]"), "_")).writeText(text)
+                dir.listFiles()?.sortedByDescending { it.name }?.drop(14)?.forEach { it.delete() }
+                true
+            } catch (_: Exception) {
+                false
+            }
             // Кнопка «Вставить» у ссылки на плейлист.
             @android.webkit.JavascriptInterface fun paste(): String {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -145,8 +154,40 @@ class AdminActivity : Activity() {
         }.start()
     }
 
+    // ---------- Замок: Админ открывается только после PIN, рисунка или отпечатка телефона ----------
+    private var asking = false
+    private var unlocked = false
+    private var pausedAt = 0L
+
+    /** Потерянный телефон не должен открывать базу клиентов. Если у телефона нет блокировки экрана — без замка. */
+    private fun lock() {
+        if (asking || (unlocked && System.currentTimeMillis() - pausedAt < 2 * 60_000L)) return
+        val km = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
+        if (!km.isKeyguardSecure) { unlocked = true; return }
+        @Suppress("DEPRECATION")
+        val i = km.createConfirmDeviceCredentialIntent("ARGEDA Админ", "Подтвердите, что это вы") ?: run { unlocked = true; return }
+        asking = true
+        unlocked = false
+        if (::web.isInitialized) web.visibility = android.view.View.INVISIBLE
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, LOCK)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(req: Int, res: Int, data: android.content.Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(req, res, data)
+        if (req != LOCK) return
+        asking = false
+        if (res == RESULT_OK) {
+            unlocked = true
+            if (::web.isInitialized) web.visibility = android.view.View.VISIBLE
+        } else finish()
+    }
+
     override fun onResume() {
         super.onResume()
+        lock()
         Updater.resume(this)
     }
 
@@ -157,7 +198,12 @@ class AdminActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        if (!asking) pausedAt = System.currentTimeMillis()
         CookieManager.getInstance().flush()
+    }
+
+    companion object {
+        private const val LOCK = 77
     }
 
     @Deprecated("Deprecated in Java")

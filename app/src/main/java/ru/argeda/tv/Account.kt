@@ -34,7 +34,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Аккаунт клиента ARGEDA TV 2 и связь с диспетчером (свой сервер: server/www/api.php на PHP-хостинге).
+ * Аккаунт клиента ARGEDA TV 2 и связь с диспетчером (свой сервер: server/google/Code.gs на своём VPS).
  *
  * Клиент входит по логину и паролю (или регистрируется сам). Своих плейлистов у клиента нет:
  * плейлист, срок оплаты, приостановку и экран «Оплатите по QR-коду» задаёт диспетчер в «ARGEDA Админ».
@@ -109,11 +109,12 @@ internal object Account {
      */
     private fun followServer(force: Boolean): Boolean {
         val now = System.currentTimeMillis()
-        if (!force && now - p.getLong("srvAt", 0) < SERVER_EVERY) return false
+        // Своё имя «srvChk»: раньше здесь было «srvAt» — то же, что время сервера из каждого ответа, и проверка почти не запускалась.
+        if (!force && now - p.getLong("srvChk", 0) < SERVER_EVERY) return false
         for (src in SERVER_INFO) {
             try {
                 val u = JSONObject(Net.getTextQuick(src, null, 4096)).optString("url").trim()
-                p.edit().putLong("srvAt", now).apply()
+                p.edit().putLong("srvChk", now).apply()
                 if (!goodUrl(u) || u == url) return false
                 url = u
                 p.edit().putString("srvUrl", u).putBoolean("plainHttp", false).apply()
@@ -277,12 +278,17 @@ internal object Account {
         body.put("key", key()).put("model", (Build.MANUFACTURER + " " + Build.MODEL).trim()).put("ver", ver())
             .put("android", Build.VERSION.RELEASE).put("err", p.getString("err", "") ?: "")
         val u = "$url?a=$action"
-        if (!p.getBoolean("plainHttp", false)) {
+        // На http перешли из-за ошибки сертификата (часто — сбитые часы на приставке): раз в сутки снова пробуем https.
+        val plain = p.getBoolean("plainHttp", false)
+        if (!plain || System.currentTimeMillis() - p.getLong("plainAt", 0) > DAY) {
             try {
-                return post(u, body.toString())
-            } catch (e: javax.net.ssl.SSLException) {
-                if (!u.startsWith("https://")) throw e
-                p.edit().putBoolean("plainHttp", true).apply()
+                val r = post(u, body.toString())
+                if (plain) p.edit().putBoolean("plainHttp", false).apply()
+                return r
+            } catch (e: java.io.IOException) {
+                // Сбой самого https (сертификат, часы) — уходим на http; обычная ошибка связи — как раньше, наверх.
+                if (!u.startsWith("https://") || (!plain && e !is javax.net.ssl.SSLException)) throw e
+                p.edit().putBoolean("plainHttp", true).putLong("plainAt", System.currentTimeMillis()).apply()
             }
         }
         return post(u.replaceFirst("https://", "http://"), body.toString())
