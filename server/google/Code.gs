@@ -140,8 +140,17 @@ function ctl(u, db) {
   return c;
 }
 
+/** Логин-телефон к одному виду: «+7 (900) 111-22-33», «8900…» и «7900…» — это 7900…. Остальные логины — строчными. */
+function normLogin(v) {
+  var l = String(v == null ? '' : v).trim().toLowerCase(), d = l.replace(/[\s()\-]/g, '');
+  if (!/^\+?\d{6,15}$/.test(d)) return l;
+  d = d.replace('+', '');
+  if (d.length === 11 && d.charAt(0) === '8') d = '7' + d.slice(1);
+  else if (d.length === 10 && d.charAt(0) === '9') d = '7' + d;
+  return d;
+}
 function cleanLogin(v) {
-  var l = String(v == null ? '' : v).trim().toLowerCase();
+  var l = normLogin(v);
   if (!/^[a-z0-9._-]{3,40}$/.test(l) && !/^\+?\d{6,15}$/.test(l)) fail('Логин: от 3 символов, латинские буквы, цифры, точка, дефис (или номер телефона)');
   return l;
 }
@@ -153,7 +162,8 @@ function checkPassword(v) {
 }
 function findLogin(db, login) {
   var t = db.table('users');
-  for (var id in t) if (t[id].login === login) return t[id];
+  var n = normLogin(login);
+  for (var id in t) if (t[id].login === login || normLogin(t[id].login) === n) return t[id];
   return null;
 }
 
@@ -212,6 +222,14 @@ function addFail(db, login) {
   db.put('fails', login, f);
 }
 
+/** Журнал «Не смогли войти» для диспетчера: последние 100 неудачных входов. */
+function logFail(db, x, login, why) {
+  var t = db.table('loginlog'), ts = now(), k = ts + '-' + Math.floor(Math.random() * 1e6);
+  db.put('loginlog', k, { at: ts, login: str(login, 60), model: x.d.model || '', ver: x.d.ver || '', why: why });
+  var keys = Object.keys(t).sort(function (a, b) { return t[a].at - t[b].at; });
+  for (var i = 0; i < keys.length - 100; i++) db.del('loginlog', keys[i]);
+}
+
 /** Сколько приставок можно на один логин (диспетчер меняет в карточке клиента). */
 function maxTv(u) { var n = Number(u.maxTv) || 1; return Math.max(1, Math.min(10, n)); }
 
@@ -225,6 +243,7 @@ function bindDevice(db, x, u) {
     var old = mine[0];
     if (now() - (old.d.seen || 0) < 2 * 86400000) {
       var phone = settings(db).phone;
+      logFail(db, x, u.login, 'логин занят на другом ТВ'); db.flush();
       fail('Этот логин уже работает на другом телевизоре' + (maxTv(u) > 1 ? ' (можно ' + maxTv(u) + ')' : '') +
         '. Чтобы смотреть здесь, позвоните оператору' + (phone ? ': ' + phone : '') + '.', 409);
     }
@@ -236,10 +255,13 @@ function bindDevice(db, x, u) {
 function clientLogin(db, b) {
   var x = touchDevice(db, b);
   Utilities.sleep(300);
-  var login = String(b.login || '').trim().toLowerCase();
-  checkFails(db, login);
+  var login = normLogin(b.login);
+  try { checkFails(db, login); } catch (e) { logFail(db, x, login, 'закрыт на 15 минут после 5 ошибок'); db.flush(); throw e; }
   var u = findLogin(db, login);
-  if (!u || hashPass(u.salt, String(b.password || '')) !== u.pass) { addFail(db, login); db.flush(); fail('Неверный логин или пароль', 403); }
+  if (!u || hashPass(u.salt, String(b.password || '')) !== u.pass) {
+    addFail(db, login); logFail(db, x, login, u ? 'неверный пароль' : 'нет такого логина'); db.flush();
+    fail('Неверный логин или пароль', 403);
+  }
   if (db.table('fails')[login]) db.del('fails', login);
   bindDevice(db, x, u);
   return state(db, u);
@@ -291,14 +313,17 @@ function listAll(db) {
   var users = Object.keys(db.table('users')).map(function (k) { return userRow(db.table('users')[k], db); })
     .sort(function (a, b) { return b.created - a.created; });
   var devs = [], dt = db.table('devices');
+  var latest = '', vnum = function (v) { return String(v || '').split('.').reduce(function (a, x) { return a * 1000 + (parseInt(x, 10) || 0); }, 0); };
   for (var h in dt) {
     var d = dt[h];
+    if (/^\d+\.\d+/.test(d.ver || '') && vnum(d.ver) > vnum(latest)) latest = d.ver;
     if (d.user_id) devs.push({ id: d.id, user_id: d.user_id, model: d.model || '', ver: d.ver || '', android: d.android || '', ip: '', created: d.created || 0, seen: d.seen || 0, err: d.err || '', errAt: d.errAt || 0 });
   }
   devs.sort(function (a, b) { return b.seen - a.seen; });
   var pt = db.table('payments');
   var pays = Object.keys(pt).map(function (k) { return pt[k]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 3000);
-  return { users: users, devices: devs, payments: pays, settings: settings(db), packs: packList(db), now: now() };
+  var lt = db.table('loginlog'), fails = Object.keys(lt).map(function (k) { return lt[k]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 50);
+  return { users: users, devices: devs, payments: pays, settings: settings(db), packs: packList(db), fails: fails, trash: trashList(db), latestVer: latest, now: now() };
 }
 
 function mustUser(db, id) { var u = db.table('users')[String(Number(id) || 0)]; if (!u) fail('Клиент не найден', 404); return u; }
@@ -385,15 +410,34 @@ function payCancel(db, b) {
 /** Копия всей базы (для файла в Админе). Пароли в ней только в виде хешей. */
 function backup(db) {
   var r = { app: 'argeda-tv', ver: 1, at: now(), tables: {} };
-  ['users', 'devices', 'devmap', 'payments', 'settings', 'packs', 'packv'].forEach(function (n) { r.tables[n] = db.table(n); });
+  ['users', 'devices', 'devmap', 'payments', 'settings', 'packs', 'packv', 'trash'].forEach(function (n) { r.tables[n] = db.table(n); });
   return r;
 }
 
+/** Удалённый клиент 7 дней лежит в корзине: его можно вернуть вместе с плейлистом и сроком. */
+var TRASH_DAYS = 7;
 function deleteUser(db, b) {
   var u = mustUser(db, b.id), dt = db.table('devices');
   for (var h in dt) if (dt[h].user_id === u.id) { dt[h].user_id = null; db.put('devices', h, dt[h]); }
+  db.put('trash', u.id, { user: u, at: now() });
   db.del('users', u.id);
   return { ok: true };
+}
+function undelete(db, b) {
+  var t = db.table('trash')[String(Number(b.id) || 0)];
+  if (!t) fail('В корзине нет такого клиента', 404);
+  if (findLogin(db, t.user.login)) fail('Логин «' + t.user.login + '» уже занят другим клиентом');
+  db.put('users', t.user.id, t.user);
+  db.del('trash', t.user.id);
+  return { ok: true, user: userRow(t.user, db) };
+}
+function trashList(db) {
+  var t = db.table('trash'), out = [];
+  for (var k in t) {
+    if (now() - t[k].at > TRASH_DAYS * 86400000) { db.del('trash', k); continue; }
+    out.push({ id: t[k].user.id, login: t[k].user.login, name: t[k].user.name || '', at: t[k].at });
+  }
+  return out.sort(function (a, b) { return b.at - a.at; });
 }
 
 function unbind(db, b) {
@@ -494,6 +538,7 @@ function route(a, b, db) {
     case 'save': return save(db, b);
     case 'extend': return extend(db, b);
     case 'delete': return deleteUser(db, b);
+    case 'undelete': return undelete(db, b);
     case 'unbind': return unbind(db, b);
     case 'pay_cancel': return payCancel(db, b);
     case 'backup': return backup(db);
