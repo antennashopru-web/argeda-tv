@@ -68,7 +68,7 @@ internal object Groups {
         val r = ArrayList<Channel>()
         if (keys.isEmpty()) return r
         val m = HashMap<String, Channel>()
-        for (c in vis) m.putIfAbsent(c.key(), c)
+        for (c in vis) m.getOrPut(c.key()) { c }
         for (k in keys) m[k]?.let { r.add(it) }
         return r
     }
