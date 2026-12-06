@@ -353,7 +353,7 @@ internal class Store private constructor(@JvmField val app: Context) {
                     val one = Epg.parse(f, wanted, past, icons)
                     val cur = m
                     if (cur == null) m = HashMap(one)
-                    else for ((k, v) in one) cur.putIfAbsent(k, v)
+                    else for ((k, v) in one) if (!cur.containsKey(k)) cur[k] = v
                 } catch (e: Exception) {
                     err = describe(e)
                 }

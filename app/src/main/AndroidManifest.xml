@@ -34,6 +34,7 @@
 
     <!-- Многие IPTV-потоки идут по http, поэтому открытый трафик разрешён -->
     <application
+        android:name=".ArgedaApp"
         android:allowBackup="false"
         android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
@@ -62,6 +63,13 @@
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
             android:theme="@style/PlayerTheme" />
+
+        <!-- Экран с текстом ошибки после сбоя (Crash.kt), в отдельном процессе. -->
+        <activity
+            android:name=".CrashActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":crash" />
 
         <activity
             android:name=".LoginActivity"
