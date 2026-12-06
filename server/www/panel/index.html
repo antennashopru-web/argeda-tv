@@ -148,6 +148,7 @@
       <div class="stats"><div class="card c1"><div class="small">Всего</div><div class="stat" id="stAll">0</div></div><div class="card c2"><div class="small">В сети</div><div class="stat" id="stOn">0</div></div><div class="card c3"><div class="small">Скоро конец</div><div class="stat" id="stSoon">0</div></div></div>
       <div class="chips" id="filters"></div>
       <div id="list"></div>
+      <div id="extras"></div>
     </section>
 
     <section id="tab-packs" class="hide">
@@ -179,6 +180,8 @@
     </section>
 
     <section id="tab-settings" class="hide">
+      <div class="card hide" id="setWarn" style="border-color:rgba(251,191,36,.6)"></div>
+      <h2>Оплата и цены</h2>
       <div class="card">
         <label>Телефон оператора (виден клиентам)</label>
         <input id="s-phone" placeholder="+7 900 000-00-00">
@@ -204,15 +207,21 @@
         <input id="s-remindDays" placeholder="5,1">
         <label>Льготные дни после окончания срока</label>
         <input id="s-graceDays" type="number" inputmode="numeric" placeholder="1">
+      </div>
+      <h2>Экран ТВ</h2>
+      <div class="card">
         <label>Текст на экране клиента, пока плейлист не подключён</label>
         <textarea id="s-waitText" rows="2" placeholder="Ожидайте подключения. Оператор подключит каналы в ближайшее время."></textarea>
+        <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
+      </div>
+      <h2>Реклама и канал ARGEDA</h2>
+      <div class="card">
         <label>Канал ARGEDA: ссылка на ролик (крутится по кругу у всех клиентов)</label>
         <input id="s-promo" inputmode="url" placeholder="Пусто — ролик ARGEDA. «-» — канал выключен">
         <label>Реклама при переключении каналов: ролики по 3–5 секунд, до 10 штук — каждая ссылка с новой строки. Идут по очереди</label>
         <textarea id="s-ad" rows="4" inputmode="url" placeholder="Пусто — ролик «Подключите ARGEDA TV»"></textarea>
         <label>Показывать рекламу не чаще, чем раз в … минут</label>
         <input id="s-adEvery" type="number" inputmode="numeric" placeholder="10">
-        <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="s-noSignup" style="width:auto"> Запретить клиентам регистрироваться самим (только мои логины)</label>
       </div>
       <button class="primary" id="saveSettings">Сохранить настройки</button>
       <div class="card" style="margin-top:18px">
@@ -243,7 +252,7 @@ const API = (new URLSearchParams(location.search).get('api') || window.ARGEDA_AP
 let token = '';
 try { token = localStorage.getItem('argeda_token') || ''; } catch (e) { /* без хранилища — вход каждый раз */ }
 
-let devices = {}, boxes = [], settings = {}, payments = [], filter = 'all', openId = null, openSig = '', offset = 0;
+let latestVer = '', devices = {}, boxes = [], settings = {}, payments = [], loginFails = [], trash = [], filter = 'all', openId = null, openSig = '', offset = 0;
 const now = () => Date.now() + offset;
 // Приставка отмечается на сервере примерно раз в 5 минут: «в сети» — если была на связи за последние 11 минут.
 const ONLINE = 11 * 6e4;
@@ -292,10 +301,18 @@ function state(d) {
   return { key: 'ok', text: 'Работает', cls: 'ok' };
 }
 
-const FILTERS = [['all', 'Все'], ['new', 'Новые'], ['soon', 'Скоро конец'], ['late', 'Просрочены'], ['susp', 'Приостановлены']];
+const FILTERS = [['all', 'Все'], ['new', 'Новые'], ['soon', 'Скоро конец'], ['late', 'Просрочены'], ['susp', 'Приостановлены'], ['off', 'Не в сети 2+ дня'], ['old', 'Старая версия']];
+// Не в сети больше 2 дней: ТВ выключен или что-то сломалось — кому звонить первым.
+const isOff = (d) => d.seen && now() - d.seen > 2 * DAY;
+// Версии приставок сравниваем с самой новой, что есть у клиентов.
+const verNum = (v) => String(v || '').split('.').map((x) => parseInt(x, 10) || 0).reduce((a, x) => a * 1000 + x, 0);
+// Самая новая версия: что видел сервер у любой приставки, или версия самого Админа (у них общая нумерация).
+const newestVer = () => { let m = Math.max(verNum(latestVer), ...boxes.map((b) => verNum(b.ver))); try { if (window.ArgedaApp && ArgedaApp.version) m = Math.max(m, verNum(ArgedaApp.version())); } catch (e) { /* старое приложение */ } return m; };
+const oldBox = (b) => b.ver && /^\d/.test(b.ver) && verNum(b.ver) < newestVer();
+const hasOld = (d) => boxes.some((b) => b.user_id === d.id && oldBox(b));
 function renderFilters() {
   const counts = { all: Object.keys(devices).length };
-  for (const d of Object.values(devices)) { const k = state(d).key; counts[k] = (counts[k] || 0) + 1; if (k === 'pay') counts.late = (counts.late || 0) + 1; }
+  for (const d of Object.values(devices)) { const k = state(d).key; counts[k] = (counts[k] || 0) + 1; if (k === 'pay') counts.late = (counts.late || 0) + 1; if (isOff(d)) counts.off = (counts.off || 0) + 1; if (hasOld(d)) counts.old = (counts.old || 0) + 1; }
   $('stAll').textContent = counts.all;
   $('stOn').textContent = Object.values(devices).filter((d) => d.seen && now() - d.seen < ONLINE).length;
   $('stSoon').textContent = (counts.soon || 0) + (counts.late || 0);
@@ -310,7 +327,9 @@ function renderList() {
   const q = $('q').value.replace(/\s/g, '').toLowerCase();
   const rows = Object.values(devices).filter((d) => {
     const st = state(d).key;
-    if (filter !== 'all' && !(st === filter || (filter === 'late' && st === 'pay'))) return false;
+    if (filter === 'off') { if (!isOff(d)) return false; }
+    else if (filter === 'old') { if (!hasOld(d)) return false; }
+    else if (filter !== 'all' && !(st === filter || (filter === 'late' && st === 'pay'))) return false;
     if (!q) return true;
     const name = d.login + ((d.ctl || {}).name || '') + (d.note || '') + (d.phone || '');
     return name.replace(/\s/g, '').toLowerCase().includes(q);
@@ -321,10 +340,21 @@ function renderList() {
     return `<div class="card dev" data-id="${d.id}">
       <span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${online ? 'on' : ''}"></span></span>
       <div class="main"><div class="name">${esc(ctl.name || d.login)} <span class="small">${esc(d.login)}</span></div>
-      <div class="small">${ctl.paidUntil ? 'до ' + fmtDate(ctl.paidUntil) + ' · ' : ''}${ago(d.seen)}${d.selfReg ? ' · сам зарегистрировался' : ''}</div></div>
+      <div class="small">${ctl.paidUntil ? 'до ' + fmtDate(ctl.paidUntil) + ' · ' : ''}${ago(d.seen)}${d.selfReg ? ' · сам зарегистрировался' : ''}${hasOld(d) ? ' · <span style="color:var(--warn)">старая версия</span>' : ''}</div></div>
       <span class="badge ${st.cls}">${st.text}</span></div>`;
   }).join('') : '<div class="center small">Пока пусто. Клиенты появятся здесь, когда зарегистрируются в ARGEDA TV 2, или нажмите «Подключить клиента».</div>';
 }
+function renderExtras() {
+  const week = loginFails.filter((f) => now() - f.at < 7 * DAY);
+  $('extras').innerHTML = (week.length ? `<details class="card" style="margin-top:12px"><summary><b>⚠ Не смогли войти · ${week.length} за неделю</b></summary>
+    <table style="margin-top:8px">${week.map((f) => `<tr><td>${fmtShort(f.at)} ${new Date(f.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}<div class="small">${esc(f.model || 'приставка')}${f.ver ? ' · v' + esc(f.ver) : ''}</div></td><td><b>${esc(f.login || '—')}</b><div class="small">${esc(f.why)}</div></td></tr>`).join('')}</table>
+    <div class="small" style="margin-top:6px">«Нет такого логина» — проверьте, как клиент его набирает. Старая версия приложения — пусть обновит: Настройки → «Проверить обновления».</div></details>` : '') +
+    (trash.length ? `<details class="card" style="margin-top:12px"><summary><b>🗑 Корзина · ${trash.length}</b></summary>
+    <table style="margin-top:8px">${trash.map((t) => `<tr><td>${esc(t.name || t.login)}<div class="small">${esc(t.login)} · удалён ${fmtShort(t.at)}</div></td><td style="text-align:right"><button onclick="undelete(${t.id})">Вернуть</button></td></tr>`).join('')}</table>
+    <div class="small" style="margin-top:6px">Удалённые клиенты хранятся 7 дней, потом стираются насовсем.</div></details>` : '');
+}
+window.undelete = async (id) => { try { await api('undelete', { id }); toast('Клиент возвращён. Ему нужно снова войти на ТВ'); await refresh(); } catch (e) { fail(e); } };
+
 $('list').onclick = (e) => { const el = e.target.closest('[data-id]'); if (el) openDevice(+el.dataset.id); };
 
 // ---- карточка приставки ----
@@ -362,11 +392,13 @@ function renderDevice() {
   $('sheetBody').innerHTML = `
     <div style="display:flex;align-items:center;gap:12px"><span class="ava">${esc(initials(ctl.name || d.login))}<span class="dot ${d.seen && now() - d.seen < ONLINE ? 'on' : ''}"></span></span><div style="flex:1;min-width:0"><b style="font-size:20px">${esc(ctl.name || d.login)}</b><div class="small">логин: ${esc(d.login)} · ${ago(d.seen)}</div></div><button onclick="closeSheet()">✕</button></div>
     <div class="banner ${bn.cls}"><b>${bn.t}</b><div class="small">${bn.s}</div></div>
+    <button class="big" style="margin-bottom:8px" onclick="newPassword()">🔑 Отправить логин и новый пароль</button>
 
     ${!ctl.playlist ? `<button class="primary big" onclick="connectExisting()">Подключить</button>` : `
     <div class="step">Клиент оплатил? Нажмите срок:</div>
     <div class="opts">${PLANS.map(([m, t]) => `<button onclick="extend(${m})">+ ${t}<span class="small">${prices[m] ? prices[m] + ' ₽' : 'цена не задана'}</span></button>`).join('')}</div>
-    <div class="small" style="margin:8px 2px 4px">Срок добавится к текущей дате окончания. ТВ включится в течение минуты.</div>
+    <label>Сколько заплатил, ₽ (пусто — по цене)</label><input id="d-amt" type="number" inputmode="numeric" placeholder="${ctl.price || settings.p1 || ''}">
+    <div class="small" style="margin:8px 2px 4px">Сначала впишите сумму, если она другая, потом нажмите срок. Срок добавится к текущей дате окончания. ТВ включится в течение минуты.</div>
     ${bill && ctl.paidUntil ? `<button class="big" style="margin-top:6px" onclick="remind()">💬 Напомнить об оплате</button>` : ''}`}
 
     <details id="x-pl"><summary>📺 Плейлист${ctl.playlist ? ' · ' + esc(pk ? pk.name : 'все каналы') : ''}</summary><div>
@@ -396,7 +428,7 @@ function renderDevice() {
     <details id="x-box"><summary>📦 Приставки · ${myBoxes.length}</summary><div>
       <label>Сколько телевизоров можно на этот логин</label>
       <div class="chips" style="margin-bottom:10px">${[1, 2, 3, 5].map((n) => `<button class="${(d.maxTv || 1) === n ? 'on' : ''}" onclick="setMaxTv(${n})">${n}</button>`).join('')}</div>
-      ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div>${b.err ? `<div class="small" style="color:var(--warn)">⚠ ${esc(b.err)}${b.errAt ? ' · ' + fmtShort(b.errAt) : ''}</div>` : ''}</td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
+      ${myBoxes.length ? '<table>' + myBoxes.map((b) => `<tr><td>${esc(b.model || 'Приставка')}<div class="small">${b.ver ? 'v' + esc(b.ver) + ' · ' : ''}${ago(b.seen)}</div>${oldBox(b) ? '<div class="small" style="color:var(--warn)">⚠ Старая версия приложения. Пусть клиент обновит: Настройки → «Проверить обновления»</div>' : ''}${b.err ? `<div class="small" style="color:var(--warn)">⚠ ${esc(b.err)}${b.errAt ? ' · ' + fmtShort(b.errAt) : ''}</div>` : ''}</td><td style="text-align:right"><button onclick="unbind(${b.id})">Выйти</button></td></tr>`).join('') + '</table>' : '<span class="small">Клиент ещё не входил ни на одной приставке. Он вводит логин и пароль в ARGEDA TV 2.</span>'}
     </div></details>
 
     <label style="display:flex;gap:8px;align-items:center;color:var(--text);font-size:16px;margin:8px 0"><input type="checkbox" style="width:22px;height:22px" ${ctl.ads ? 'checked' : ''} onchange="setAds(this.checked)"> 📺 Реклама при переключении каналов (как часто — в Настройках)</label>
@@ -420,7 +452,7 @@ function renderDevice() {
         ${ctl.status === 'suspended' ? '<button onclick="setStatus(\'active\')">Включить снова</button>' : '<button onclick="setStatus(\'suspended\')">Приостановить</button>'}
       </div>
       <div style="margin-top:14px"><button class="danger" onclick="removeDevice()">Удалить клиента</button></div>
-      <div class="small" style="margin-top:6px">Удаление стирает аккаунт: на его приставках снова будет экран входа. История оплат сохранится.</div>
+      <div class="small" style="margin-top:6px">После удаления на его приставках будет экран входа. Клиент 7 дней лежит в корзине внизу списка, его можно вернуть. История оплат сохранится.</div>
     </div></details>
   `;
   keep.forEach((id) => { const x = $(id); if (x) x.open = true; });
@@ -448,7 +480,8 @@ window.shareText = async (text) => {
   try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { return; }
   try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch (e) { prompt('Скопируйте:', text); }
 };
-const credsText = (login, pass) => `ARGEDA TV\nЛогин: ${login}\nПароль: ${pass}\nВведите их в приложении ARGEDA TV 2 на телевизоре.`;
+const APK = 'https://cdn.jsdelivr.net/gh/antennashopru-web/argeda-tv@update2/argeda-tv2.apk';
+const credsText = (login, pass) => `ARGEDA TV\nЛогин: ${login}\nПароль: ${pass}\nВведите их в приложении ARGEDA TV 2 на телевизоре.\nСвежая версия приложения: ${APK}`;
 // 6 цифр: 4-значный пароль слишком легко подобрать.
 const newPin = () => String(Math.floor(100000 + Math.random() * 900000));
 
@@ -475,7 +508,7 @@ function connectForm(d) {
     <div class="step"><i>1</i>Логин и пароль клиента</div>
     ${d ? `<div class="card" style="margin:0">Логин: <b>${esc(d.login)}</b><div class="small">Пароль клиент уже знает — он сам его придумал.</div></div>` : `
     <div class="row">
-      <div><label>Логин (латиница или номер телефона)</label><input id="c-login" autocapitalize="none" autocomplete="off" placeholder="ivan"></div>
+      <div><label>Логин (латиница или номер телефона)</label><div class="paste"><input id="c-login" autocapitalize="none" autocomplete="off" placeholder="например ivan"><button onclick="genLogin()">Придумать</button></div></div>
       <div><label>Пароль</label><input id="c-pass" value="${newPin()}" autocomplete="off" inputmode="numeric"></div>
     </div>
     <label>Имя (необязательно)</label><input id="c-name" placeholder="Иван, Лесная 5">`}
@@ -499,6 +532,20 @@ function connectForm(d) {
   $('sheet').classList.add('open');
   $('sheet').firstElementChild.scrollTop = 0;
 }
+/** Придумать свободный логин: a101, a102… — не нужно переключать клавиатуру на латиницу. */
+window.genLogin = () => {
+  const used = new Set(Object.values(devices).map((d) => d.login).concat(trash.map((t) => t.login)));
+  let n = 101; while (used.has('a' + n)) n++;
+  $('c-login').value = 'a' + n;
+};
+/** Логин-телефон к одному виду, как на сервере: 8 900…, +7 (900)… → 7900…. */
+const normLogin = (v) => {
+  const l = String(v || '').trim().toLowerCase(), d = l.replace(/[\s()\-]/g, '');
+  if (!/^\+?\d{6,15}$/.test(d)) return l;
+  let x = d.replace('+', '');
+  if (x.length === 11 && x[0] === '8') x = '7' + x.slice(1); else if (x.length === 10 && x[0] === '9') x = '7' + x;
+  return x;
+};
 window.cxXtream = (on) => { cx.xt = on; $('c-m3u').classList.toggle('hide', on); $('c-xt').classList.toggle('hide', !on); };
 window.connectNew = () => connectForm(null);
 window.connectExisting = () => connectForm(devices[openId]);
@@ -506,8 +553,13 @@ window.connectGo = async () => {
   const btn = $('c-go'), d = cx.id ? devices[cx.id] : null;
   const pl = { type: cx.xt ? 'xtream' : 'm3u', pkg: $('c-pkg') ? +$('c-pkg').value || 0 : 0 };
   if (cx.xt) { pl.server = $('c-server').value.trim(); pl.user = $('c-user').value.trim(); pl.pass = $('c-xpass').value.trim(); if (!pl.server || !pl.user) return toast('Укажите сервер и логин Xtream'); }
-  else { pl.url = $('c-url').value.trim(); if (!/^https?:\/\/\S+$/i.test(pl.url)) return toast('Вставьте ссылку на плейлист (начинается с http)'); }
-  let login = d ? d.login : $('c-login').value.trim().toLowerCase(), pass = d ? '' : $('c-pass').value.trim();
+  else {
+    pl.url = $('c-url').value.trim();
+    if (pl.url && !/^https?:\/\/\S+$/i.test(pl.url)) return toast('Ссылка на плейлист начинается с http');
+    if (!pl.url && (d || !confirm('Ссылки на плейлист нет. Создать клиента без плейлиста? Плейлист можно отправить потом из карточки.'))) return d ? toast('Вставьте ссылку на плейлист') : undefined;
+  }
+  const noPl = !cx.xt && !pl.url;
+  let login = d ? d.login : normLogin($('c-login').value), pass = d ? '' : $('c-pass').value.trim();
   if (!d) {
     if (!/^[a-z0-9._-]{3,40}$/.test(login) && !/^\+?\d{6,15}$/.test(login)) return toast('Логин: от 3 латинских букв или цифр, без пробелов');
     if (pass.length < 4) return toast('Пароль — не меньше 4 символов');
@@ -517,9 +569,8 @@ window.connectGo = async () => {
   try {
     let id = cx.id;
     if (!id) { step('Создаю клиента…'); id = (await api('create', { login, password: pass, name: $('c-name').value.trim() })).user.id; cx.id = id; }
-    step('Отправляю плейлист…');
-    await api('save', { id, set: { playlist: pl, status: 'active', bill: cx.months > 0 } });
-    if (cx.months) { step('Отмечаю оплату…'); await api('extend', { id, months: cx.months }); }
+    if (!noPl) { step('Отправляю плейлист…'); await api('save', { id, set: { playlist: pl, status: 'active', bill: cx.months > 0 } }); }
+    if (cx.months && !noPl) { step('Отмечаю оплату…'); await api('extend', { id, months: cx.months }); }
     await refresh();
     showDone(login, pass, 'Клиент подключён', id);
   } catch (e) {
@@ -556,9 +607,11 @@ window.setBill = (on) => change({ bill: on }, on ? 'Оплата включен�
 window.setStatus = (s) => change({ status: s, msg: $('d-msg').value.trim() }, { active: 'Готово, ТВ работает', pay: 'На ТВ показан экран оплаты', suspended: 'Приставка приостановлена' }[s]);
 window.extend = async (months) => {
   const plan = PLANS.find((p) => p[0] === months)[1];
-  const amount = +settings['p' + months] || 0;
-  if (!confirm(`Клиент оплатил ${plan}${amount ? ' (' + amount + ' ₽)' : ''}?`)) return;
-  try { const r = await api('extend', { id: openId, months }); toast('Оплачено до ' + fmtDate(r.until)); await refresh(true); } catch (e) { fail(e); }
+  const typed = $('d-amt') ? $('d-amt').value.trim() : '';
+  const amount = typed !== '' ? Math.max(0, Math.round(+typed) || 0) : (+settings['p' + months] || 0);
+  if (!sumOk(amount, months)) return;
+  if (!confirm(`Клиент оплатил ${plan}${amount ? ' (' + amount.toLocaleString('ru-RU') + ' ₽)' : ''}?`)) return;
+  try { const r = await api('extend', Object.assign({ id: openId, months }, typed !== '' ? { amount } : {})); toast('Оплачено до ' + fmtDate(r.until)); await refresh(true); } catch (e) { fail(e); }
 };
 window.setMaxTv = (n) => change({ maxTv: n }, n === 1 ? 'Можно на одном телевизоре' : 'Можно на ' + n + ' телевизорах');
 window.cancelPay = async (pay) => {
@@ -576,15 +629,21 @@ const reminderText = (d) => {
     (settings.phone ? '\nТелефон: ' + settings.phone : '');
 };
 window.remind = () => shareText(reminderText(devices[openId]));
+/** Защита от опечатки в сумме: больше 10 цен за срок (или 30 000 ₽ без цен) — переспросить. */
+function sumOk(sum, months) {
+  const base = (+settings.p1 || 0) * (months || 1) || 3000 * (months || 1);
+  return !(sum > base * 10) || confirm('Точно ' + Number(sum).toLocaleString('ru-RU') + ' ₽? Это намного больше обычной цены. Проверьте, нет ли лишних цифр.');
+}
 window.savePrice = () => {
   const set = { price: $('d-price').value === '' ? null : +$('d-price').value };
+  if (set.price && !sumOk(set.price, 1)) return;
   const u = $('d-until').value;
   if (u) set.paidUntil = new Date(u + 'T23:59:00+03:00').getTime();
   change(set, 'Сохранено');
 };
 window.removeDevice = async () => {
   const d = devices[openId];
-  if (!confirm('Удалить клиента ' + d.login + '? Плейлист и срок оплаты будут стёрты.')) return;
+  if (!confirm('Удалить клиента ' + d.login + '? Он 7 дней полежит в корзине (внизу списка клиентов), оттуда его можно вернуть.')) return;
   try { await api('delete', { id: openId }); toast('Удалено'); closeSheet(); await refresh(); } catch (e) { fail(e); }
 };
 
@@ -1022,6 +1081,14 @@ function renderSettings() {
   $('s-ad').value = ad.urls.join('\n');
   $('s-adEvery').value = ad.every;
   $('s-noSignup').checked = !!settings.noSignup;
+  renderSetWarn();
+}
+/** Пустые важные настройки подсвечиваем: без них экран оплаты у клиента почти пустой. */
+function renderSetWarn() {
+  const miss = [['phone', 'телефон оператора'], ['qr', 'ссылка для QR-кода'], ['p1', 'цена за месяц']].filter(([k]) => !settings[k]).map((x) => x[1]);
+  ['phone', 'qr', 'p1'].forEach((k) => { $('s-' + k).style.borderColor = settings[k] ? '' : 'rgba(251,191,36,.8)'; });
+  $('setWarn').classList.toggle('hide', !miss.length);
+  $('setWarn').innerHTML = miss.length ? '<b>Заполните: ' + miss.join(', ') + '</b><div class="small">Без них на экране оплаты у клиента нет QR-кода, суммы или телефона.</div>' : '';
 }
 $('saveSettings').onclick = async () => {
   const s = {};
@@ -1032,7 +1099,8 @@ $('saveSettings').onclick = async () => {
   s.ad = [every > 0 ? 'every=' + every : '', ...urls].filter(Boolean).join('\n');
   if (s.ad.length > 1000) { toast('Слишком длинные ссылки: оставьте меньше роликов'); return; }
   s.noSignup = $('s-noSignup').checked;
-  try { const r = await api('settings', { settings: s }); settings = r.settings; toast('Настройки сохранены'); renderList(); } catch (e) { fail(e); }
+  for (const m of [1, 2, 3, 12]) if (+s['p' + m] > (+s.p1 || 3000) * m * 10 && !confirm('Цена за ' + m + ' мес. ' + s['p' + m] + ' ₽ — точно? Похоже на лишние цифры.')) return;
+  try { const r = await api('settings', { settings: s }); settings = r.settings; toast('Настройки сохранены'); renderList(); renderSetWarn(); } catch (e) { fail(e); }
 };
 
 $('backupBtn').onclick = async () => {
@@ -1068,9 +1136,10 @@ async function refresh(force) {
   boxes = r.devices;
   payments = r.payments; settings = r.settings;
   if (r.packs) packs = r.packs;
+  loginFails = r.fails || []; trash = r.trash || []; latestVer = r.latestVer || '';
   renderPacks();
   if (!settingsShown) { renderSettings(); settingsShown = true; }
-  renderList(); renderMoney();
+  renderList(); renderExtras(); renderMoney();
   // Приставка отмечается раз в несколько минут — карточку перерисовываем, только если что-то поменялось, иначе сотрётся ввод.
   if (openId) { const sig = sigOf(openId); if (force || sig !== openSig) { openSig = sig; renderDevice(); } }
   $('login').classList.add('hide'); $('app').classList.remove('hide'); $('logout').classList.remove('hide');
