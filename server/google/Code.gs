@@ -323,7 +323,7 @@ function listAll(db) {
   var pt = db.table('payments');
   var pays = Object.keys(pt).map(function (k) { return pt[k]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 3000);
   var lt = db.table('loginlog'), fails = Object.keys(lt).map(function (k) { return lt[k]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 50);
-  return { users: users, devices: devs, payments: pays, settings: settings(db), packs: packList(db), fails: fails, trash: trashList(db), latestVer: latest, now: now() };
+  return { users: users, devices: devs, payments: pays, settings: settings(db), packs: packList(db), fails: fails, trash: trashList(db), sources: sourceList(db), latestVer: latest, now: now() };
 }
 
 function mustUser(db, id) { var u = db.table('users')[String(Number(id) || 0)]; if (!u) fail('Клиент не найден', 404); return u; }
@@ -410,7 +410,7 @@ function payCancel(db, b) {
 /** Копия всей базы (для файла в Админе). Пароли в ней только в виде хешей. */
 function backup(db) {
   var r = { app: 'argeda-tv', ver: 1, at: now(), tables: {} };
-  ['users', 'devices', 'devmap', 'payments', 'settings', 'packs', 'packv', 'trash'].forEach(function (n) { r.tables[n] = db.table(n); });
+  ['users', 'devices', 'devmap', 'payments', 'settings', 'packs', 'packv', 'trash', 'sources'].forEach(function (n) { r.tables[n] = db.table(n); });
   return r;
 }
 
@@ -431,6 +431,26 @@ function undelete(db, b) {
   db.del('trash', t.user.id);
   return { ok: true, user: userRow(t.user, db) };
 }
+// ---------- Плейлисты поставщика ----------
+// Один плейлист поставщика (ссылка или Xtream-логин) можно продать нескольким клиентам: у поставщика он на N устройств.
+// Ключ — нормализованная ссылка (его считает панель), здесь только то, что диспетчер задаёт сам.
+function sourceList(db) {
+  var t = db.table('sources');
+  return Object.keys(t).map(function (k) { return t[k]; });
+}
+function srcSave(db, b) {
+  var k = str(b.key, 2100);
+  if (!k) fail('Нет ссылки');
+  var s = db.table('sources')[k] || { key: k, created: now() };
+  if ('name' in b) s.name = str(b.name, 80);
+  if ('limit' in b) s.limit = Math.max(0, Math.min(100, Math.round(Number(b.limit) || 0)));
+  if ('paidUntil' in b) s.paidUntil = Math.max(0, Math.round(Number(b.paidUntil) || 0));
+  if ('note' in b) s.note = str(b.note, 255);
+  db.put('sources', k, s);
+  return { ok: true, source: s };
+}
+function srcDelete(db, b) { db.del('sources', str(b.key, 2100)); return { ok: true }; }
+
 function trashList(db) {
   var t = db.table('trash'), out = [];
   for (var k in t) {
@@ -539,6 +559,8 @@ function route(a, b, db) {
     case 'extend': return extend(db, b);
     case 'delete': return deleteUser(db, b);
     case 'undelete': return undelete(db, b);
+    case 'src_save': return srcSave(db, b);
+    case 'src_delete': return srcDelete(db, b);
     case 'unbind': return unbind(db, b);
     case 'pay_cancel': return payCancel(db, b);
     case 'backup': return backup(db);
