@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">ARGEDA Админ</string>
     <!-- Адрес сервера аккаунтов: веб-приложение Google Apps Script (…/exec) или https://сайт/api.php на Beget -->
-    <string name="api_url" translatable="false">https://script.google.com/macros/s/AKfycbyoHNqUjn48UOBh_XCPzv3JCfEAiOF-mmFlI2Q-9AL8r8tVj-A0pxTAVH-g245nYal4/exec</string>
+    <string name="api_url" translatable="false">https://155-212-143-44.sslip.io/api</string>
 </resources>
