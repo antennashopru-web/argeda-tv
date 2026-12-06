@@ -25,8 +25,10 @@ class AdminActivity : Activity() {
         super.onCreate(b)
         window.statusBarColor = Color.parseColor("#0A3D5C")
         // Панель лежит внутри приложения (server/www/panel), сервер — по адресу api_url (Google Apps Script или Beget).
-        val api = getString(R.string.api_url).trim()
-        val url = "file:///android_asset/panel/index.html?api=" + java.net.URLEncoder.encode(api, "UTF-8")
+        val built = getString(R.string.api_url).trim()
+        // Сервер переехал после сборки — адрес из server.json (тот же, по которому переходят приставки).
+        val api = if (built.isEmpty()) "" else getSharedPreferences("admin", MODE_PRIVATE).getString("srvUrl", null)?.takeIf { goodUrl(it) } ?: built
+        val url = panelUrl(api)
         if (api.isEmpty()) {
             setContentView(TextView(this).apply {
                 text = "Сервер ещё не подключён.\nОбновите приложение, когда появится адрес сервера."
@@ -100,6 +102,39 @@ class AdminActivity : Activity() {
         setContentView(root)
         if (b != null) web.restoreState(b) else web.loadUrl(url)
         if (b == null) Updater.check(this, false)
+        followServer(api)
+    }
+
+    private fun panelUrl(api: String) = "file:///android_asset/panel/index.html?api=" + java.net.URLEncoder.encode(api, "UTF-8")
+
+    private fun goodUrl(u: String) = Regex("^https://[A-Za-z0-9.-]+/[A-Za-z0-9/._~%-]*$").matches(u)
+
+    /** Проверить в фоне, не переехал ли сервер; если да — запомнить новый адрес и открыть панель уже с ним. */
+    private fun followServer(current: String) {
+        Thread {
+            for (src in listOf(
+                "https://cdn.jsdelivr.net/gh/antennashopru-web/argeda-tv@update2/server.json",
+                "https://raw.githubusercontent.com/antennashopru-web/argeda-tv/update2/server.json",
+            )) {
+                val u = try {
+                    val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 8000
+                    c.readTimeout = 10000
+                    try {
+                        org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString("url").trim()
+                    } finally {
+                        c.disconnect()
+                    }
+                } catch (_: Exception) {
+                    continue
+                }
+                if (goodUrl(u) && u != current) {
+                    getSharedPreferences("admin", MODE_PRIVATE).edit().putString("srvUrl", u).apply()
+                    runOnUiThread { if (!isFinishing && ::web.isInitialized) web.loadUrl(panelUrl(u)) }
+                }
+                return@Thread
+            }
+        }.start()
     }
 
     override fun onResume() {
