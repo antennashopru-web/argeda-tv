@@ -28,6 +28,7 @@ class ArgedaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Crash.install(this)
+        Tls.install(this)
     }
 }
 

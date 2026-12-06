@@ -2,7 +2,7 @@
 # Установка сервера аккаунтов ARGEDA TV 2 на чистый VPS (Ubuntu 24.04+), от root:
 #   curl -fsSL https://raw.githubusercontent.com/antennashopru-web/argeda-tv/main/server/node/install.sh | bash
 # Ставит Node.js, Caddy (HTTPS от Let's Encrypt на <ip>.sslip.io и обычный http для старых приставок),
-# службу argeda-api и таймер argeda-update: каждые 5 минут код сервера сам обновляется из main.
+# службу argeda-api и таймер argeda-update: каждые 5 минут код сервера сам обновляется из main (от пользователя argeda).
 # Повторный запуск безопасен: база /var/lib/argeda/db.json не трогается.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
@@ -31,13 +31,6 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 UNIT
-cat > /etc/systemd/system/argeda-update.service <<UNIT
-[Unit]
-Description=ARGEDA: обновить код сервера из main
-[Service]
-Type=oneshot
-ExecStart=/bin/bash /opt/argeda-tv/server/node/update.sh
-UNIT
 cat > /etc/systemd/system/argeda-update.timer <<UNIT
 [Unit]
 Description=ARGEDA: проверка обновлений сервера каждые 5 минут
@@ -58,6 +51,8 @@ http://$HOST, http://$IP {
 CADDY
 
 ufw allow 22/tcp >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw --force enable >/dev/null
+# Служба обновлений (от argeda, без root) и fail2ban для SSH.
+bash /opt/argeda-tv/server/node/harden.sh
 systemctl daemon-reload
 systemctl enable --now argeda-api argeda-update.timer >/dev/null
 systemctl restart argeda-api caddy
