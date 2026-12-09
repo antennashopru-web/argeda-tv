@@ -18,6 +18,9 @@ jobs:
       VERSION_NAME: 2.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Вся история: чтобы понять, менялся ли ТВ или Админ с прошлого выпуска.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -83,6 +86,34 @@ jobs:
       # Каждый push в main выпускает релиз НОВОГО приложения ARGEDA TV 2 (ru.argeda.tv2).
       # Старое приложение ru.argeda.tv заморожено на 1.2.219: его каналы (releases/latest с argeda-tv-КОД.apk
       # и ветку update) больше не трогаем — релиз не помечается «последним», копия кладётся в ветку update2.
+      # Что менялось с прошлого выпуска: приставкам не предлагаем обновление, если в ТВ ничего нового
+      # (например, исправили только Админ), и наоборот. Прошлый выпуск — коммит "sha" в latest*.json ветки update2.
+      - name: Что изменилось
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.SIGNED == '1'
+        run: |
+          P="$RUNNER_TEMP/prev"; mkdir -p "$P"
+          if git fetch -q --depth 1 origin update2; then
+            for f in $(git ls-tree --name-only FETCH_HEAD); do git show "FETCH_HEAD:$f" > "$P/$f"; done
+          fi
+          COMMON="build.gradle settings.gradle gradle.properties gradle"
+          # changed <json> <пути…>: 1 — есть изменения или прошлый выпуск неизвестен (тогда выпускаем, как раньше).
+          changed() {
+            local j="$P/$1"; shift
+            local sha; sha=$(jq -r '.sha // empty' "$j" 2>/dev/null || true)
+            # В старых json нет "sha" — берём коммит тега прошлого выпуска.
+            if [ -z "$sha" ]; then
+              local tag; tag=$(jq -r '.tag // empty' "$j" 2>/dev/null || true)
+              [ -n "$tag" ] && sha=$(git rev-list -n1 "$tag" 2>/dev/null || true)
+            fi
+            [ -n "$sha" ] && git cat-file -e "$sha^{commit}" 2>/dev/null || { echo 1; return; }
+            git diff --quiet "$sha" HEAD -- "$@" && echo 0 || echo 1
+          }
+          TV_NEW=$(changed latest.json app $COMMON)
+          ADMIN_NEW=$(changed latest-admin.json admin server/www $COMMON)
+          echo "ТВ: $TV_NEW, Админ: $ADMIN_NEW"
+          echo "TV_NEW=$TV_NEW" >> "$GITHUB_ENV"
+          echo "ADMIN_NEW=$ADMIN_NEW" >> "$GITHUB_ENV"
+
       - name: Релиз для автообновления
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.SIGNED == '1'
         env:
@@ -96,10 +127,14 @@ jobs:
           MSG="$(git log -1 --pretty=%B)"
           NOTES="$(printf '%s\n' "$MSG" | sed -nE 's/^[[:space:]]*(Что|что) нового:[[:space:]]*//p' | head -n1)"
           [ -n "$NOTES" ] || NOTES="$(git log -1 --pretty=%s | sed -E 's/[[:space:]]*\(#[0-9]+\)[[:space:]]*$//')"
-          gh release create "v$VERSION_NAME" "argeda-tv2-$CODE.apk" "argeda-admin-$CODE.apk" \
-            --title "ARGEDA TV 2 $VERSION_NAME" --latest=false \
-            --notes "$NOTES"
           echo "NOTES<<EOF_NOTES" >> "$GITHUB_ENV"; printf '%s\n' "$NOTES" >> "$GITHUB_ENV"; echo "EOF_NOTES" >> "$GITHUB_ENV"
+          # В релиз — только приложения, в которых что-то изменилось: по файлу в релизе приставка или Админ видят обновление.
+          FILES=()
+          [ "$TV_NEW" = 1 ] && FILES+=("argeda-tv2-$CODE.apk")
+          [ "$ADMIN_NEW" = 1 ] && FILES+=("argeda-admin-$CODE.apk")
+          if [ ${#FILES[@]} -eq 0 ]; then echo "Ни ТВ, ни Админ не менялись — релиз не нужен."; exit 0; fi
+          TITLE="ARGEDA TV 2 $VERSION_NAME"; [ "$TV_NEW" = 1 ] || TITLE="ARGEDA Админ $VERSION_NAME"
+          gh release create "v$VERSION_NAME" "${FILES[@]}" --title "$TITLE" --latest=false --notes "$NOTES"
 
       # Запасная копия APK в ветке update2 (raw.githubusercontent.com): приложение качает её,
       # если сервер релизов GitHub отвечает ошибкой. В ветке всегда один коммит: APK с номером, он же под постоянным именем argeda-tv2.apk и latest.json.
@@ -109,26 +144,36 @@ jobs:
         run: |
           CODE=$((100 + VERSION_CODE))
           D="$RUNNER_TEMP/update"
-          mkdir -p "$D" && cp "argeda-tv2-$CODE.apk" "$D/" && cp "argeda-tv2-$CODE.apk" "$D/argeda-tv2.apk"
-          # latest.json — сведения о версии на случай, если api.github.com у пользователя не открывается.
-          jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-tv2-$CODE.apk")" \
-            --arg notes "$NOTES" '{code:$code, tag:$tag, size:$size, notes:$notes}' > "$D/latest.json"
+          P="$RUNNER_TEMP/prev"
+          mkdir -p "$D"
+          # Приложение не менялось — оставляем прошлую версию (APK и json из прежней ветки update2).
+          keep() { local j="$1" pre="$2"; local c; c=$(jq -r '.code' "$P/$j"); cp "$P/$j" "$D/$j"; cp "$P/$pre-$c.apk" "$D/"; }
+          if [ "$TV_NEW" = 1 ] || ! keep latest.json argeda-tv2; then
+            cp "argeda-tv2-$CODE.apk" "$D/"
+            # latest.json — сведения о версии на случай, если api.github.com у пользователя не открывается.
+            jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-tv2-$CODE.apk")" \
+              --arg notes "$NOTES" --arg sha "$GITHUB_SHA" '{code:$code, tag:$tag, size:$size, notes:$notes, sha:$sha}' > "$D/latest.json"
+          fi
+          # argeda-tv2.apk — постоянная ссылка для ручной установки, всегда последняя версия ТВ.
+          cp "$D/argeda-tv2-$(jq -r .code "$D/latest.json").apk" "$D/argeda-tv2.apk"
           # «ARGEDA Админ» обновляется отсюда же: argeda-admin-КОД.apk и latest-admin.json.
-          cp "argeda-admin-$CODE.apk" "$D/"
-          jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-admin-$CODE.apk")" \
-            --arg notes "$NOTES" '{code:$code, tag:$tag, size:$size, notes:$notes}' > "$D/latest-admin.json"
+          if [ "$ADMIN_NEW" = 1 ] || ! keep latest-admin.json argeda-admin; then
+            cp "argeda-admin-$CODE.apk" "$D/"
+            jq -n --argjson code "$CODE" --arg tag "v$VERSION_NAME" --argjson size "$(stat -c %s "argeda-admin-$CODE.apk")" \
+              --arg notes "$NOTES" --arg sha "$GITHUB_SHA" '{code:$code, tag:$tag, size:$size, notes:$notes, sha:$sha}' > "$D/latest-admin.json"
+          fi
           # server.json — текущий адрес сервера аккаунтов: приставки сверяются с ним и сами переезжают на новый сервер.
           ACCT="$(sed -nE 's/.*name="acct_url"[^>]*>([^<]*)<.*/\1/p' app/src/main/res/values/account.xml | tr -d '[:space:]')"
           jq -n --arg url "$ACCT" '{url:$url}' > "$D/server.json"
           cd "$D"
           git init -q -b update2
           # argeda-tv2.apk — постоянная ссылка для ручной установки, всегда последняя версия.
-          git add "argeda-tv2-$CODE.apk" argeda-tv2.apk latest.json "argeda-admin-$CODE.apk" latest-admin.json server.json
+          git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "ARGEDA TV 2 $VERSION_NAME (код $CODE)"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" update2
           # jsDelivr кэширует ветку: сбрасываем кэш, чтобы через CDN сразу была видна новая версия.
-          for f in latest.json server.json argeda-tv2.apk "argeda-tv2-$CODE.apk" latest-admin.json "argeda-admin-$CODE.apk"; do
+          for f in *; do
             curl -fsS -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@update2/$f" > /dev/null || echo "::warning::jsDelivr purge $f не удался"
           done
 
