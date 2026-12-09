@@ -154,23 +154,73 @@ class AdminActivity : Activity() {
         }.start()
     }
 
-    // ---------- Замок: Админ открывается только после PIN, рисунка или отпечатка телефона ----------
+    // ---------- Замок: Админ открывается только после отпечатка, PIN или рисунка телефона ----------
     private var asking = false
     private var unlocked = false
     private var pausedAt = 0L
+    private var active = false
 
     /** Потерянный телефон не должен открывать базу клиентов. Если у телефона нет блокировки экрана — без замка. */
     private fun lock() {
-        if (asking || (unlocked && System.currentTimeMillis() - pausedAt < 2 * 60_000L)) return
+        if (asking) return
+        // Уже открыт и свёрнут меньше 2 минут назад (или вообще не сворачивался) — не спрашиваем снова.
+        if (unlocked && (pausedAt == 0L || System.currentTimeMillis() - pausedAt < 2 * 60_000L)) return
         val km = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
-        if (!km.isKeyguardSecure) { unlocked = true; return }
-        @Suppress("DEPRECATION")
-        val i = km.createConfirmDeviceCredentialIntent("ARGEDA Админ", "Подтвердите, что это вы") ?: run { unlocked = true; return }
-        asking = true
+        if (!km.isKeyguardSecure) { opened(); return }
         unlocked = false
         if (::web.isInitialized) web.visibility = android.view.View.INVISIBLE
+        asking = true
+        // Android 10+: системное окно с отпечатком (и кнопкой «PIN/рисунок», если палец не подошёл).
+        if (android.os.Build.VERSION.SDK_INT >= 29) try { askBiometric(); return } catch (_: Exception) { }
+        @Suppress("DEPRECATION")
+        val i = km.createConfirmDeviceCredentialIntent("ARGEDA Админ", "Подтвердите, что это вы")
+        if (i == null) { asking = false; opened(); return }
         @Suppress("DEPRECATION")
         startActivityForResult(i, LOCK)
+    }
+
+    @android.annotation.TargetApi(29)
+    private fun askBiometric() {
+        val bp = android.hardware.biometrics.BiometricPrompt.Builder(this)
+            .setTitle("ARGEDA Админ")
+            .setSubtitle("Подтвердите, что это вы")
+            .setConfirmationRequired(false)
+        if (android.os.Build.VERSION.SDK_INT >= 30) bp.setAllowedAuthenticators(
+            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        ) else {
+            @Suppress("DEPRECATION")
+            bp.setDeviceCredentialAllowed(true)
+        }
+        val cancel = android.os.CancellationSignal()
+        bp.build().authenticate(cancel, mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(r: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                asking = false
+                opened()
+            }
+
+            override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                asking = false
+                // Окно закрыла сама система (приложение свернули, звонок) — спросим снова при возврате.
+                if (code == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_CANCELED && !active) return
+                // Пользователь отказался — закрываем Админ.
+                if (code == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) { finish(); return }
+                // Отпечаток недоступен (не настроен, датчик сломан) — обычный экран PIN/рисунка.
+                val km = getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager
+                @Suppress("DEPRECATION")
+                val i = km.createConfirmDeviceCredentialIntent("ARGEDA Админ", "Подтвердите, что это вы")
+                if (i == null) { opened(); return }
+                asking = true
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, LOCK)
+            }
+        })
+    }
+
+    private fun opened() {
+        unlocked = true
+        pausedAt = 0L
+        if (::web.isInitialized) web.visibility = android.view.View.VISIBLE
     }
 
     @Deprecated("Deprecated in Java")
@@ -179,14 +229,12 @@ class AdminActivity : Activity() {
         super.onActivityResult(req, res, data)
         if (req != LOCK) return
         asking = false
-        if (res == RESULT_OK) {
-            unlocked = true
-            if (::web.isInitialized) web.visibility = android.view.View.VISIBLE
-        } else finish()
+        if (res == RESULT_OK) opened() else finish()
     }
 
     override fun onResume() {
         super.onResume()
+        active = true
         lock()
         Updater.resume(this)
     }
@@ -198,6 +246,7 @@ class AdminActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        active = false
         if (!asking) pausedAt = System.currentTimeMillis()
         CookieManager.getInstance().flush()
     }
